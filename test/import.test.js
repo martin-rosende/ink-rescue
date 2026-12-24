@@ -20,6 +20,10 @@ function setup(changes = {}) {
     analyze: analyzePDF,
     convert: convertPDF,
     preview: () => true,
+    showProgress: () => {
+      events.push('working');
+      return () => events.push('done');
+    },
     newKey: () => 'mark-' + ++key,
     attach(source, bytes) {
       assert.equal(source, original);
@@ -27,9 +31,9 @@ function setup(changes = {}) {
       events.push('attach');
       return copy;
     },
-    save(item, note) {
+    save(item, notes) {
       assert.equal(item, copy);
-      saved.push(note);
+      saved.push(...notes);
     },
     remember(source, item) {
       assert.equal(source, original);
@@ -54,7 +58,7 @@ test('demo sheet becomes four editable notes, with one embedded transparent mark
   const before = sample.slice();
   await Promise.all([run(), run()]);
   await run();
-  assert.deepEqual(events, ['attach', 'remember', 'open', 'open']);
+  assert.deepEqual(events, ['working', 'attach', 'remember', 'open', 'done', 'open']);
   assert.deepEqual(sample, before);
   assert.equal(saved.length, 4);
   assert.equal(new Set(saved.map(a => a.key)).size, 4);
@@ -84,19 +88,19 @@ test('a replaced source or a different conversion stops before attachment creati
   ]) {
     const { run, events } = setup(change);
     await assert.rejects(run, /original PDF changed|differ from the preview/);
-    assert.deepEqual(events, []);
+    assert.deepEqual(events, ['working', 'done']);
   }
 });
 
 test('partial save moves only the new copy to trash and allows retry', async () => {
   let attempt = 0;
   const { run, events } = setup({ save() {
-    if (++attempt === 2) throw Error('Save failed');
+    if (++attempt === 1) throw Error('Save failed');
   } });
   await assert.rejects(run, /Save failed/);
-  assert.deepEqual(events, ['attach', 'trash']);
+  assert.deepEqual(events, ['working', 'attach', 'trash', 'done']);
   await run();
-  assert.deepEqual(events, ['attach', 'trash', 'attach', 'remember', 'open']);
+  assert.deepEqual(events, ['working', 'attach', 'trash', 'done', 'working', 'attach', 'remember', 'open', 'done']);
 });
 
 test('cleanup failure reports how to remove the incomplete copy', async () => {
@@ -108,5 +112,5 @@ test('a reader failure leaves the completed copy available to reopen', async () 
   const { run, events } = setup({ open: () => { throw Error('Reader unavailable'); } });
   await assert.rejects(run, /Reader unavailable/);
   await assert.rejects(run, /Reader unavailable/);
-  assert.deepEqual(events, ['attach', 'remember']);
+  assert.deepEqual(events, ['working', 'attach', 'remember', 'done']);
 });

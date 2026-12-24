@@ -677,3 +677,12 @@ test('Fit ink zooms to a small note and Full page restores its position', async 
   findButtonByText(dialog, 'Cancel').click();
   assert.equal(await pending, false);
 });
+
+test('rotated and cropped pages are drawn as Zotero shows them', () => {
+  const { pages, marks } = normalizeReport({
+    pages: [{ width: 300, height: 200, toView: [0, -1, 1, 0, 0, 200] }],
+    marks: [{ pageIndex: 0, paths: [[0, 0, 200, 300]], color: '#000000', width: 2 }],
+  });
+  assert.deepEqual(pages, [{ width: 300, height: 200 }]);
+  assert.deepEqual(marks[0].paths, [[0, 200, 300, 0]]);
+});

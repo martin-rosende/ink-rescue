@@ -1,9 +1,11 @@
-// The PDF and Zotero use bottom-left coordinates. Sort from the top of each page.
+import { transform } from './pdf.js';
+
+// The PDF and Zotero use bottom-left coordinates. Sort from the top of each page as displayed.
 export function annotationJSON(mark, page, key) {
   const { pageIndex, paths, width } = mark;
   let top = 0;
   for (const path of paths) {
-    for (let i = 1; i < path.length; i += 2) top = Math.max(top, path[i]);
+    for (let i = 0; i < path.length; i += 2) top = Math.max(top, transform(page.toView, path[i], path[i + 1])[1]);
   }
   const pad = (n, digits) => String(Math.max(0, Math.floor(n))).padStart(digits, '0');
   return {
@@ -20,6 +22,7 @@ export function createImporter(api) {
   return async function rescue(source) {
     if (busy.has(source.key)) return;
     busy.add(source.key);
+    let finished;
     try {
       const existing = api.findCopy(source);
       if (existing) return await api.open(existing);
@@ -27,6 +30,7 @@ export function createImporter(api) {
       const bytes = await api.read(source);
       const report = await api.analyze(bytes);
       if (!await api.preview(source, report) || !report.marks.length) return;
+      finished = api.showProgress();
       const result = await api.convert(bytes);
       if (JSON.stringify(result.marks) !== JSON.stringify(report.marks)) {
         throw new Error('The converted marks differ from the preview. No copy was created.');
@@ -39,7 +43,7 @@ export function createImporter(api) {
         annotationJSON(mark, report.pages[mark.pageIndex], api.newKey()));
       const copy = await api.attach(source, result.bytes);
       try {
-        for (const annotation of annotations) await api.save(copy, annotation);
+        await api.save(copy, annotations);
         api.remember(source, copy);
       } catch (error) {
         try {
@@ -53,6 +57,7 @@ export function createImporter(api) {
       return await api.open(copy);
     } finally {
       busy.delete(source.key);
+      finished?.();
     }
   };
 }

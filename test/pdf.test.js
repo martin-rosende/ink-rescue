@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 import { PDFDocument, PDFHexString, PDFName, PDFRawStream, degrees } from 'pdf-lib';
-import { analyzePDF, convertPDF } from '../src/pdf.js';
+import { analyzePDF, convertPDF, transform } from '../src/pdf.js';
 import { acrobatPDF, appearance, ink, makePDF, str } from './fixtures.js';
 
 const STROKE = '2 w 1 0 0 RG 10 10 m 50 60 l 100 100 l S';
@@ -24,7 +25,7 @@ async function assertSkipped(bytes, reason) {
 test('Acrobat file: three opaque marks accepted, two transparent marks skipped', async () => {
 	let result = await analyzePDF(acrobatPDF);
 	assert.deepEqual(result, {
-		pages: [{ width: 612, height: 792 }],
+		pages: [{ width: 612, height: 792, toView: [1, 0, 0, 1, 0, 0] }],
 		marks: [
 			{ pageIndex: 0, paths: [[114, 691.5, 159.75, 631.5]], width: 20, color: '#45f554', author: '', comment: '' },
 			{ pageIndex: 0, paths: [[293.54, 407.57, 463.61, 198.11]], width: 15, color: '#ed29e3', author: '', comment: '' },
@@ -32,6 +33,15 @@ test('Acrobat file: three opaque marks accepted, two transparent marks skipped',
 		],
 		skipped: [{ pageIndex: 0, reason: 'transparent ink' }, { pageIndex: 0, reason: 'transparent ink' }],
 	});
+});
+
+// mozilla/pdf.js test/pdfs/inks.pdf (Apache-2.0): four marks from Firefox saved by macOS Preview,
+// then marks from Acrobat and from Edge, which draws at 3/4 of the width it stores.
+test('real marks from Preview, Acrobat and Edge are all recovered as drawn', async () => {
+	let { marks, skipped } = await analyzePDF(await readFile(new URL('inks.pdf', import.meta.url)));
+	assert.deepEqual(skipped, []);
+	assert.deepEqual(marks.map(mark => mark.width), [4, 4, 4, 4, 1, 1, 5, 1, 4.5, 4.5, 4.5, 2.25, 2.25, 6.75, 9]);
+	assert.deepEqual(marks.slice(0, 4).map(mark => mark.color), ['#000000', '#1f1fe8', '#47ed29', '#cc212b']);
 });
 
 test('Acrobat file: conversion removes only the accepted marks', async () => {
@@ -126,22 +136,19 @@ for (let [name, extra, reason] of [
 	['hidden', { F: 2 }, 'hidden or locked ink'],
 	['locked', { F: 132 }, 'hidden or locked ink'],
 	['dashed', { BS: { W: 2, S: 'D' } }, 'unsupported line style'],
-	['no width', { BS: {} }, 'missing or invalid width'],
-	['no border', { BS: null }, 'missing or invalid width'],
-	['zero width', { BS: { W: 0 } }, 'missing or invalid width'],
+	['dashed border', { BS: null, Border: [0, 0, 2, [3]] }, 'unsupported line style'],
+	['zero width', { BS: { W: 0 } }, 'invalid width'],
 	['CMYK', { C: [0, 0, 0, 1] }, 'unsupported color'],
 	['no color', { C: [] }, 'unsupported color'],
 	['color out of range', { C: [255, 0, 0] }, 'unsupported color'],
 	['no paths', { InkList: [] }, 'invalid ink paths'],
 	['odd coordinates', { InkList: [[10, 10, 20]] }, 'invalid ink paths'],
-	['single point', { InkList: [[10, 10, 20, 20], [30, 30]] }, 'invalid ink paths'],
 	['non-numeric point', { InkList: [[10, 10, 20, 'x']] }, 'invalid ink paths'],
 	['outside its box', { Rect: [5, 5, 50, 50] }, 'invalid ink bounds'],
-	['outside the page', { Rect: [0, 0, 900, 900], InkList: [[10, 10, 900, 900]] }, 'ink outside the page'],
+	['outside the page', { Rect: [0, 0, 900, 900], InkList: [[210, 10, 900, 900]] }, 'ink outside the page'],
 	['optional content', { OC: { Type: 'OCG' } }, 'unsupported ink feature'],
 	['Zotero key', { 'Zotero:Key': str('ABCD2345') }, 'already a Zotero annotation'],
 	['Zotero name', { NM: str('Zotero-ABCD2345') }, 'already a Zotero annotation'],
-	['too long for Zotero', { InkList: [Array(20000).fill(50.123)] }, 'ink is too long'],
 	['stamp', { Subtype: 'Stamp' }, 'unsupported annotation type: Stamp'],
 ]) {
 	test(`skips ink: ${name}`, async () => {
@@ -149,50 +156,141 @@ for (let [name, extra, reason] of [
 	});
 }
 
-for (let [name, content, extra] of [
-	['straight lines', STROKE],
-	['smooth curves', '2 w 1 0 0 RG 10 10 m 23 27 37 45 50 60 c 66 74 83 87 100 100 c S'],
-	['local origin', 'q 1 0 0 1 -5 -5 cm 2 w 1 0 0 RG [] 0 d 10 10 m 50 60 l 100 100 l S Q', { BBox: [0, 0, 100, 100] }],
-	['opaque state', `/G0 gs ${STROKE}`, { Resources: { ExtGState: { G0: { CA: 1, ca: 1, BM: 'Normal' } } } }],
+const LINE = [[10, 10, 50, 60, 100, 100]];
+const RED = { paths: LINE, width: 2, color: '#ff0000' };
+const APPLE = 'q Q q 0 0 100 100 re W n 2 w 1 J /Cs1 CS 1 0 0 SC q 1 0 0 1 -5 -5 cm 10 10 m 50 60 l 100 100 l S Q Q';
+const profile = (doc, N) => ({ BBox: [0, 0, 100, 100], Resources: { ColorSpace: {
+	Cs1: ['ICCBased', doc.context.register(doc.context.stream('', { N }))],
+} } });
+for (let [name, content, expected, extra] of [
+	['straight lines', STROKE, RED],
+	['local origin', 'q 1 0 0 1 -5 -5 cm 2 w 1 0 0 RG [] 0 d 10 10 m 50 60 l 100 100 l S Q', RED, { BBox: [0, 0, 100, 100] }],
+	['opaque state', `/G0 gs ${STROKE}`, RED, { Resources: { ExtGState: { G0: { CA: 1, ca: 1, BM: 'Normal' } } } }],
+	['macOS Preview clip and color profile', APPLE, RED, doc => profile(doc, 3)],
+	['its own color', STROKE.replace('1 0 0 RG', '0 0 1 RG'), { ...RED, color: '#0000ff' }],
+	['its own width', STROKE.replace('2 w', '1.5 w'), { ...RED, width: 1.5 }],
+	['its own shape', STROKE.replace('50 60', '50 20'), { ...RED, paths: [[10, 10, 50, 20, 100, 100]] }],
+	['extra stroke', `${STROKE} 10 90 m 20 90 l S`, { ...RED, paths: [...LINE, [10, 90, 20, 90]] }],
+	['scaled', '4 w 1 0 0 RG 10 10 m 90 110 l 190 190 l S', RED, { BBox: [0, 0, 200, 200] }],
+	['dot', '2 w 1 0 0 RG 50 50 m 50 50 l S', { ...RED, paths: [[50, 50, 50, 50]] }],
 ]) {
-	test(`accepts appearance: ${name}`, async () => {
-		let { marks, skipped } = await analyzePDF(await makePDF(doc => [ink({ AP: appearance(doc, content, extra) })]));
+	test(`reads what the appearance shows: ${name}`, async () => {
+		let bytes = await makePDF(doc => [ink({
+			AP: appearance(doc, content, typeof extra === 'function' ? extra(doc) : extra),
+		})]);
+		let { marks: [{ paths, width, color }], skipped } = await analyzePDF(bytes);
 		assert.deepEqual(skipped, []);
-		assert.equal(marks.length, 1);
+		if (name === 'scaled') paths = paths.map(path => path.map(Math.round));
+		assert.deepEqual({ paths, width, color }, name === 'scaled' ? { ...RED, paths: [[10, 10, 50, 60, 100, 100]] } : expected);
 	});
 }
 
-const MISMATCH = 'appearance does not match the ink';
+test('curves become points close enough for the Zotero eraser', async () => {
+	let bytes = await makePDF(doc => [ink({ AP: appearance(doc, '2 w 1 0 0 RG 10 10 m 10 60 60 100 100 100 c S') })]);
+	let [path] = (await analyzePDF(bytes)).marks[0].paths;
+	assert.deepEqual([path.slice(0, 2), path.slice(-2)], [[10, 10], [100, 100]]);
+	for (let i = 2; i < path.length; i += 2) {
+		assert.ok(Math.hypot(path[i] - path[i - 2], path[i + 1] - path[i - 1]) < 2);
+	}
+});
+
 for (let [name, content, reason, extra] of [
-	['empty', '', MISMATCH],
-	['other color', STROKE.replace('1 0 0 RG', '0 0 1 RG'), MISMATCH],
-	['other width', STROKE.replace('2 w', '9 w'), MISMATCH],
-	['other shape', STROKE.replace('50 60', '50 20'), MISMATCH],
-	['shorter line', '2 w 1 0 0 RG 10 10 m 50 60 l S', MISMATCH],
-	['extra stroke', `${STROKE} 10 90 m 20 90 l S`, MISMATCH],
+	['empty', '', 'unsupported appearance'],
+	['two pens', `${STROKE} 5 w 10 90 m 20 90 l S`, 'several pen styles in one mark'],
 	['filled shape', '1 0 0 rg 10 10 m 50 60 l 100 100 l f', 'unsupported appearance'],
 	['image', '/Im0 Do', 'unsupported appearance'],
 	['unpainted path', '10 10 m 100 100 l', 'unsupported appearance'],
 	['dashes', STROKE.replace(' S', ' [3 2] 0 d S'), 'dashed ink'],
 	['transparent state', `/G0 gs ${STROKE}`, 'transparent ink', { Resources: { ExtGState: { G0: { CA: 0.4 } } } }],
 	['blended state', `/G0 gs ${STROKE}`, 'blended ink', { Resources: { ExtGState: { G0: { BM: 'Multiply' } } } }],
-	['scaled', STROKE, 'scaled appearance', { BBox: [0, 0, 200, 200] }],
+	['stretched', STROKE, 'stretched appearance', { BBox: [0, 0, 100, 200] }],
+	['partly clipped', `5 5 50 50 re W n ${STROKE}`, 'clipped ink'],
+	['drawn rectangle', '2 w 1 0 0 RG 10 10 50 50 re S', 'unsupported appearance'],
+	['CMYK profile', APPLE, 'unsupported color', doc => profile(doc, 4)],
+	['outside its box', STROKE.replace('50 60', '50 160'), 'invalid ink bounds'],
 ]) {
 	test(`skips appearance: ${name}`, async () => {
-		await assertSkipped(await makePDF(doc => [ink({ AP: appearance(doc, content, extra) })]), reason);
+		await assertSkipped(await makePDF(doc => [ink({
+			AP: appearance(doc, content, typeof extra === 'function' ? extra(doc) : extra),
+		})]), reason);
 	});
 }
 
-for (let [name, change, reason] of [
-	['rotated', page => page.setRotation(degrees(90)), 'rotated page'],
-	['cropped', page => page.setCropBox(10, 10, 150, 150), 'cropped page'],
-	['moved origin', page => page.setMediaBox(-10, 0, 210, 300), 'page origin is not zero'],
-	['scaled units', (page, doc) => page.node.set(PDFName.of('UserUnit'), doc.context.obj(2)), 'scaled page units'],
+for (let [name, extra, expected] of [
+	['default width', { BS: null }, { width: 1 }],
+	['border array', { BS: null, Border: [0, 0, 3] }, { width: 3 }],
+	['a dot', { InkList: [[10, 10, 20, 20], [30, 30]] }, { paths: [[10, 10, 20, 20], [30, 30, 30, 30]] }],
+	['past the page edge', { Rect: [0, 0, 900, 900], InkList: [[10, 10, 210, 10]] }, { paths: [[10, 10, 210, 10]] }],
 ]) {
-	test(`skips ink on a page: ${name}`, async () => {
-		await assertSkipped(await makePDF((doc, page) => (change(page, doc), [ink()])), reason);
+	test(`accepts ink without an appearance: ${name}`, async () => {
+		let { marks: [mark], skipped } = await analyzePDF(await makePDF(() => [ink(extra)]));
+		assert.deepEqual(skipped, []);
+		assert.deepEqual(mark, { ...mark, ...expected });
 	});
 }
+
+test('long ink becomes several marks that Zotero can sync, without gaps', async () => {
+	let line = Array.from({ length: 30000 }, (_, i) => 10 + (i % 90));
+	let { marks } = await convertPDF(await makePDF(() => [ink({ InkList: [line, [10, 10, 20, 20]], Contents: str('note') })]));
+	assert.ok(marks.length > 1);
+	assert.deepEqual(marks.map(mark => mark.comment), ['note', ...Array(marks.length - 1).fill('')]);
+	for (let { pageIndex, width, paths } of marks) {
+		assert.ok(JSON.stringify({ pageIndex, width, paths }).length <= 65000);
+	}
+	let pieces = marks.flatMap(mark => mark.paths);
+	assert.deepEqual(pieces.pop(), [10, 10, 20, 20]);
+	assert.deepEqual(pieces.flatMap((piece, i) => (i ? piece.slice(2) : piece)), line);
+	assert.ok(pieces.every((piece, i) => !i || piece[1] === pieces[i - 1].at(-1)));
+});
+
+// Corners of the visible page, in PDF points, and where Zotero shows them from the bottom left.
+for (let [name, change, size, corners] of [
+	['rotated 90', page => page.setRotation(degrees(90)), [300, 200], [[0, 0, 0, 200], [200, 300, 300, 0]]],
+	['rotated 180', page => page.setRotation(degrees(180)), [200, 300], [[0, 0, 200, 300], [200, 300, 0, 0]]],
+	['rotated -90', page => page.setRotation(degrees(-90)), [300, 200], [[0, 0, 300, 0], [200, 300, 0, 200]]],
+	['cropped', page => page.setCropBox(10, 20, 150, 160), [150, 160], [[10, 20, 0, 0], [160, 180, 150, 160]]],
+	['cropped and rotated', (page) => { page.setCropBox(10, 20, 150, 160); page.setRotation(degrees(90)); },
+		[160, 150], [[10, 20, 0, 150], [160, 180, 160, 0]]],
+	['moved origin', page => page.setMediaBox(-10, 0, 210, 300), [210, 300], [[-10, 0, 0, 0]]],
+]) {
+	test(`keeps PDF coordinates on a page: ${name}`, async () => {
+		let { marks, pages: [page] } = await analyzePDF(await makePDF(doc => (change(doc.getPage(0)), [ink()])));
+		assert.deepEqual(marks[0].paths, LINE);
+		assert.deepEqual([page.width, page.height], size);
+		for (let [x, y, left, bottom] of corners) assert.deepEqual(transform(page.toView, x, y), [left, bottom]);
+	});
+}
+
+test('skips ink on a page with scaled units', async () => {
+	await assertSkipped(await makePDF((doc, page) => {
+		page.node.set(PDFName.of('UserUnit'), doc.context.obj(2));
+		return [ink()];
+	}), 'scaled page units');
+});
+
+test('a page listed twice does not block the rest of the file', async () => {
+	let doc = await PDFDocument.create();
+	let pages = [doc.addPage([200, 300]), doc.addPage([200, 300])];
+	for (let page of pages) page.node.set(PDFName.of('Annots'), doc.context.obj([ink()]));
+	let tree = doc.catalog.Pages();
+	tree.Kids().push(pages[1].ref);
+	tree.set(PDFName.of('Count'), doc.context.obj(3));
+	let { marks, skipped } = await analyzePDF(await doc.save({ useObjectStreams: false }));
+	assert.deepEqual(marks.map(mark => mark.pageIndex), [0]);
+	assert.deepEqual(skipped.map(item => [item.pageIndex, item.reason]), [[1, 'page appears twice'], [2, 'page appears twice']]);
+});
+
+test('a leftover second popup leaves with its mark', async () => {
+	let bytes = await makePDF((doc) => {
+		let inkRef = doc.context.nextRef();
+		let popups = [0, 1].map(() => doc.context.register(doc.context.obj({ Subtype: 'Popup', Rect: [0, 0, 9, 9], Parent: inkRef })));
+		doc.context.assign(inkRef, doc.context.obj(ink({ Popup: popups[1] })));
+		return [inkRef, ...popups];
+	});
+	let { bytes: output, marks } = await convertPDF(bytes);
+	assert.equal(marks.length, 1);
+	assert.deepEqual(await subtypes(output), []);
+});
 
 async function assertRefused(bytes, message) {
 	await assert.rejects(analyzePDF(bytes), message);
@@ -218,7 +316,7 @@ test('refuses encrypted files', async () => {
 });
 
 test('refuses damaged files', async () => {
-	await assertRefused(new Uint8Array([1, 2, 3]), Error);
+	await assertRefused(new Uint8Array([1, 2, 3]), /could not be read/);
 	await assertRefused(await makePDF((doc) => {
 		doc.catalog.Pages().set(PDFName.of('Count'), doc.context.obj(2));
 		return [ink()];

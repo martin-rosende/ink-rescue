@@ -17,6 +17,16 @@ function findCopy(source) {
   if (eligible(item) && item.id !== source.id) return item;
 }
 
+// A click on a paper means its PDF, unless there are several to choose from.
+function pdfFor(item) {
+  if (eligible(item)) return item;
+  if (!item?.isRegularItem() || item.deleted) return;
+  const pdfs = Zotero.Items.get(item.getAttachments()).filter(eligible);
+  const copies = new Set(pdfs.map(pdf => findCopy(pdf)?.id));
+  const sources = pdfs.filter(pdf => !copies.has(pdf.id));
+  if (sources.length === 1) return sources[0];
+}
+
 async function read(source) {
   if (!eligible(source)) throw new Error('Choose a PDF in My Library.');
   const path = await source.getFilePathAsync();
@@ -44,13 +54,30 @@ async function attach(source, bytes) {
   }
 }
 
+// One notification for all marks: refreshing the library after each one takes far longer.
+async function save(copy, annotations) {
+  const notifierQueue = new Zotero.Notifier.Queue();
+  try {
+    for (const json of annotations) await Zotero.Annotations.saveFromJSON(copy, json, { notifierQueue });
+  } finally {
+    await Zotero.Notifier.commit(notifierQueue);
+  }
+}
+
+function showProgress() {
+  const progress = new Zotero.ProgressWindow({ closeOnClick: false });
+  progress.changeHeadline(label);
+  progress.addDescription('Creating your editable copy…');
+  progress.show();
+  return () => progress.close();
+}
+
 const rescue = createImporter({
-  findCopy, read, analyze: analyzePDF, convert: convertPDF, attach,
+  findCopy, read, analyze: analyzePDF, convert: convertPDF, attach, save, showProgress,
   preview: (source, report) => preview(Zotero.getMainWindow(), source.attachmentFilename, {
     ...report, hasNativeNotes: source.getAnnotations().some(item => !item.annotationIsExternal),
   }),
   newKey: () => Zotero.DataObjectUtilities.generateKey(),
-  save: (copy, json) => Zotero.Annotations.saveFromJSON(copy, json),
   remember: (source, copy) => Zotero.Prefs.set(copyPref(source), copy.key),
   trash: copy => Zotero.Items.trashTx(copy.id),
   open: copy => Zotero.Reader.open(copy.id),
@@ -62,14 +89,14 @@ export function startup({ id }) {
     menus: [{
       menuType: 'menuitem',
       onShowing(_event, ctx) {
-        const [item] = ctx.items;
-        const show = ctx.items.length === 1 && eligible(item);
-        ctx.setVisible(show);
-        ctx.menuElem.setAttribute('label', show && findCopy(item) ? 'Open Ink Rescue copy' : 'Rescue handwriting…');
+        const pdf = ctx.items.length === 1 && pdfFor(ctx.items[0]);
+        ctx.setVisible(Boolean(pdf));
+        ctx.menuElem.setAttribute('label', pdf && findCopy(pdf) ? 'Open Ink Rescue copy' : 'Rescue handwriting…');
       },
       async onCommand(_event, { items }) {
-        if (items.length !== 1 || !eligible(items[0])) return;
-        try { await rescue(items[0]); }
+        const pdf = items.length === 1 && pdfFor(items[0]);
+        if (!pdf) return;
+        try { await rescue(pdf); }
         catch (error) {
           Zotero.logError(error);
           Services.prompt.alert(Zotero.getMainWindow(), label, error.message || 'Could not process this PDF.');

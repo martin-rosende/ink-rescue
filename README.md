@@ -6,8 +6,8 @@ Turn pen marks from other PDF editors into editable annotations in Zotero 11. Pr
 
 ## Try the local alpha
 
-1. In Zotero 11, open **Tools → Plugins**. Use the gear menu to choose **Install Plugin From File…** and select `dist/ink-rescue-0.1.0.xpi`. If you only have the source, build the package below.
-2. Drag [field-notes.pdf](output/pdf/field-notes.pdf) into **My Library**. Right-click the PDF attachment and choose **Rescue handwriting…**. Expand the parent item first if needed.
+1. In Zotero 11, open **Tools → Plugins**. Use the gear menu to choose **Install Plugin From File…** and select `dist/ink-rescue-0.2.0.xpi`. If you only have the source, build the package below.
+2. Drag [field-notes.pdf](output/pdf/field-notes.pdf) into **My Library**. Right-click it and choose **Rescue handwriting…**. You can also right-click a paper that has a single PDF.
 3. Choose **Fit ink** to inspect the marks. The preview shows the recoverable strokes on a blank page. On longer documents, use the arrow keys or **Next with ink**.
 4. Choose **Create working copy**. On the sample, you can edit four marks, including the handwritten question. The yellow stroke stays embedded so it remains transparent.
 5. Reopen the copy with **Open Ink Rescue copy** on the original. To undo, move only the attachment ending in **— Ink Rescue** to Zotero's trash. You can then import the original again.
@@ -16,9 +16,11 @@ The link between attachments is local to this Zotero profile. If the original ch
 
 ## What gets copied
 
-Ink Rescue looks for separate PDF ink annotations with usable paths, a solid stroke, a supported color and a known width. It checks the appearance against the stored points when one is present. It removes the converted entries from the copy's page annotation lists and saves the corresponding paths as native Zotero ink. This prevents double drawing. Removing a mark is **not redaction**. Underlying PDF objects may still exist.
+Ink Rescue looks for separate PDF ink annotations drawn with one solid, opaque pen. It copies what the page shows: the curve, color and width of the drawing, even when the editor stored other values next to it. Without a drawing it uses the stored points. It removes the converted entries from the copy's page annotation lists and saves the corresponding paths as native Zotero ink. This prevents double drawing. Removing a mark is **not redaction**. Underlying PDF objects may still exist.
 
-- Transparent, locked, unusually styled or linked marks stay embedded. Ink on rotated or cropped pages and very long strokes can also be skipped.
+- Highlighter, transparent, locked and linked marks stay embedded. So do pens that change width within one mark.
+- Zotero draws its own ink on top. A recovered mark that was under a stamp or text box will now cover it.
+- A very long mark becomes several annotations, because Zotero cannot sync it in one piece.
 - Scans and flattened handwriting have no separate paths to import. Ink Rescue does not perform OCR. It rejects encrypted and detected digitally signed files. It cannot tell a handwritten signature from ordinary pen strokes.
 - Existing Zotero annotations stay with the original. Embedded ink comments are copied into Zotero. In testing, Zotero 11's PDF export omitted those comments even though the marks were visible. Keep the original.
 - This build handles **one local PDF up to 50 MiB in My Library**. Group libraries and batch imports are out of scope. Use trusted PDFs. Large or complex files may temporarily slow Zotero.
@@ -37,8 +39,8 @@ npm run build
 
 The build produces a self-contained XPI with dependency notices. No Node installation is needed to use it in Zotero.
 
-[Desktop test notes](docs/testing.md) cover restart, editing, export, and undo. Only Zotero 11.0 on macOS has been tested. The sample and one Acrobat fixture cannot establish compatibility across editors.
+[Desktop test notes](docs/testing.md) cover restart, editing, export, and undo. Only Zotero 11.0 on macOS has been tested. Public sample files cover ink saved by Acrobat, macOS Preview, Edge, Firefox and Okular. Tablet apps such as Xodo or GoodNotes have not been tested.
 
 ## License
 
-[MIT](LICENSE). The tests include [Mozilla's Acrobat fixture](https://github.com/mozilla/pdf.js/blob/7e02c772508183106897ef12ed7e0c2fff9b4000/test/pdfs/inks_basic.pdf) from PDF.js, distributed under the [Apache License 2.0](docs/PDFJS-LICENSE). The fixture is excluded from the plugin.
+[MIT](LICENSE). The tests include [two](https://github.com/mozilla/pdf.js/blob/7e02c772508183106897ef12ed7e0c2fff9b4000/test/pdfs/inks_basic.pdf) [files](https://github.com/mozilla/pdf.js/blob/1086b4080466e160a1fe77fbc40b20575b061c3b/test/pdfs/inks.pdf) from Mozilla's PDF.js, distributed under the [Apache License 2.0](docs/PDFJS-LICENSE). They are excluded from the plugin.

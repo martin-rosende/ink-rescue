@@ -2,6 +2,8 @@
  * Accessible XHTML/SVG preview dialog for Ink Rescue in Zotero's main XUL window.
  */
 
+import { transform } from './pdf.js';
+
 export const XHTML_NS = 'http://www.w3.org/1999/xhtml';
 export const SVG_NS = 'http://www.w3.org/2000/svg';
 
@@ -230,6 +232,9 @@ const SCOPED_CSS = `
 }
 
 .ink-rescue-dialog .ir-preview-pane {
+  position: sticky;
+  top: 0;
+  align-self: start;
   display: flex;
   flex-direction: column;
   gap: 10px;
@@ -412,6 +417,7 @@ const SCOPED_CSS = `
   flex-direction: column;
   gap: 6px;
   max-height: 145px;
+  padding-right: 14px;
   overflow-y: auto;
 }
 
@@ -643,6 +649,14 @@ export function normalizeReport(report) {
   const pages = [];
   for (let i = 0; i < targetPageCount; i += 1) {
     pages.push(normalizePageSize(rawPages[i]));
+  }
+  // Cropped and rotated pages are drawn the way Zotero shows them.
+  for (const mark of marks) {
+    const toView = rawPages[mark.pageIndex]?.toView;
+    if (toView) {
+      mark.paths = mark.paths.map((path) => path.flatMap((x, i) =>
+        (i % 2 ? [] : transform(toView, x, path[i + 1]))));
+    }
   }
 
   return { pages, marks, skipped };
@@ -1176,7 +1190,7 @@ export function preview(win, title, report) {
     }
     pageCardBody.appendChild(swatchRow);
 
-    const annotatedStrokes = model.strokes.filter((st) => st.author || st.comment);
+    const annotatedStrokes = model.strokes.filter((st) => st.comment);
     if (annotatedStrokes.length > 0) {
       const noteList = h('ul', { class: 'ir-list' });
       for (const stroke of annotatedStrokes) {
@@ -1198,8 +1212,10 @@ export function preview(win, title, report) {
       pageCardBody.appendChild(noteList);
     } else {
       const strokeWord = model.strokeCount === 1 ? 'stroke' : 'strokes';
+      const authors = [...new Set(model.strokes.map((st) => st.author).filter(Boolean))];
+      const by = authors.length > 0 ? ` by ${authors.join(', ')}` : '';
       pageCardBody.appendChild(
-        h('p', { class: 'ir-muted-copy' }, `${model.strokeCount} recoverable ${strokeWord} ready to convert.`),
+        h('p', { class: 'ir-muted-copy' }, `${model.strokeCount} recoverable ${strokeWord}${by} ready to convert.`),
       );
     }
   }

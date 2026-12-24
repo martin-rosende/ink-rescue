@@ -5,6 +5,8 @@ import {
 
 // Zotero refuses to sync an annotation whose serialized position is longer than this.
 const MAX_POSITION_LENGTH = 65000;
+// Always fits in one annotation: a rounded coordinate takes about 10 characters.
+const MAX_PATH_NUMBERS = 4000;
 const PRINT_FLAG = 4;
 const APPEND_ONLY = 2;
 const IDENTITY = [1, 0, 0, 1, 0, 0];
@@ -12,6 +14,8 @@ const IDENTITY = [1, 0, 0, 1, 0, 0];
 const OTHER_MARKS = ['Stamp', 'FreeText', 'Line', 'Square', 'Circle', 'Polygon', 'PolyLine'];
 
 class Skip extends Error {}
+/** A problem with the whole file, worded for the user. */
+class Refusal extends Error {}
 
 function need(condition, reason) {
 	if (!condition) throw new Skip(reason);
@@ -60,7 +64,7 @@ function hasEncryptKey(bytes) {
 /** Load the file, refuse signed or damaged documents, and count references to every object. */
 async function open(bytes) {
 	// Checked on raw bytes: pdf-lib can lose the key when a file has several cross-reference sections.
-	if (hasEncryptKey(bytes)) throw new Error('Encrypted PDFs are not supported');
+	if (hasEncryptKey(bytes)) throw new Refusal('Encrypted PDFs are not supported');
 	// Copied because Zotero can pass an array from another window, which pdf-lib rejects.
 	let doc = await PDFDocument.load(new Uint8Array(bytes), {
 		updateMetadata: false,
@@ -83,34 +87,46 @@ async function open(bytes) {
 		else if (object instanceof PDFDict) {
 			let signed = object.has(PDFName.of('ByteRange'))
 				|| (nameOf(get(object, 'FT')) === 'Sig' && get(object, 'V'));
-			if (signed) throw new Error('Signed PDFs are not supported');
+			if (signed) throw new Refusal('Signed PDFs are not supported');
 			for (let item of object.values()) stack.push(item);
 		}
 	}
 	let form = get(doc.catalog, 'AcroForm');
 	let sigFlags = form instanceof PDFDict ? get(form, 'SigFlags') : undefined;
 	if (get(doc.catalog, 'Perms') || (sigFlags instanceof PDFNumber && sigFlags.asNumber() & APPEND_ONLY)) {
-		throw new Error('Signed PDFs are not supported');
+		throw new Refusal('Signed PDFs are not supported');
 	}
 
 	let pages = doc.getPages();
 	// pdf-lib silently ignores broken pages, which would shift every later page index.
 	if (!pages.length || pages.length !== doc.catalog.Pages().Count().asNumber()
-		|| new Set(pages.map(page => page.ref)).size !== pages.length
 		|| !pages.every(page => page.node instanceof PDFPageLeaf)) {
-		throw new Error('Damaged PDF page list');
+		throw new Refusal('Damaged PDF page list');
 	}
 	return { doc, pages, refCounts };
 }
 
-function pageProblem(page, media) {
-	let crop = page.node.CropBox();
+/** The visible part of the page, and the matrix from PDF points to that page as displayed. */
+function readPage(page) {
+	let reason = 'invalid page box';
+	let media = box(page.node.MediaBox(), reason);
+	let crop = page.node.CropBox() ? box(page.node.CropBox(), reason) : media;
+	let view = [0, 1, 2, 3].map(i => (i < 2 ? Math.max : Math.min)(media[i], crop[i]));
+	if (view[0] >= view[2] || view[1] >= view[3]) view = media;
+	let [left, bottom, right, top] = view;
+	let [width, height] = [right - left, top - bottom];
+	let angle = ((page.getRotation().angle % 360) + 360) % 360;
+	let toView = {
+		90: [0, -1, 1, 0, 0 - bottom, right],
+		180: [-1, 0, 0, -1, right, top],
+		270: [0, 1, -1, 0, top, 0 - left],
+	}[angle] ?? [1, 0, 0, 1, 0 - left, 0 - bottom];
 	let unit = get(page.node, 'UserUnit');
-	if (page.getRotation().angle % 360 !== 0) return 'rotated page';
-	if (crop && !box(crop, 'invalid page box').every((n, i) => close(n, media[i]))) return 'cropped page';
-	if (!close(media[0], 0) || !close(media[1], 0)) return 'page origin is not zero';
-	if (unit && !(unit instanceof PDFNumber && unit.asNumber() === 1)) return 'scaled page units';
-	return null;
+	return {
+		view,
+		problem: unit && !(unit instanceof PDFNumber && unit.asNumber() === 1) ? 'scaled page units' : null,
+		info: angle % 180 ? { width: height, height: width, toView } : { width, height, toView },
+	};
 }
 
 /** RGB components from 0 to 1. */
@@ -128,7 +144,7 @@ const multiply = (m, n) => [
 	m[2] * n[0] + m[3] * n[2], m[2] * n[1] + m[3] * n[3],
 	m[4] * n[0] + m[5] * n[2] + n[4], m[4] * n[1] + m[5] * n[3] + n[5],
 ];
-const transform = (m, x, y) => [m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]];
+export const transform = (m, x, y) => [m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]];
 
 /** Matrix from appearance coordinates to the page (PDF 32000-1, 12.5.5). */
 function appearanceMatrix(form, rect) {
@@ -173,6 +189,20 @@ function checkGraphicsState(form, name) {
 	}
 }
 
+/** Number of components of a gray or RGB color space, or 0. */
+function colorSpaceSize(form, name) {
+	let resources = get(form, 'Resources');
+	let spaces = resources instanceof PDFDict ? get(resources, 'ColorSpace') : undefined;
+	let space = (spaces instanceof PDFDict && spaces.lookup(PDFName.of(name))) || PDFName.of(name);
+	let type = nameOf(space instanceof PDFArray ? space.lookup(0) : space);
+	if (type === 'ICCBased') {
+		let profile = space.lookup(1);
+		let size = profile instanceof PDFStream ? get(profile.dict, 'N') : undefined;
+		return size instanceof PDFNumber && size.asNumber() !== 4 ? size.asNumber() : 0;
+	}
+	return { DeviceGray: 1, CalGray: 1, DeviceRGB: 3, CalRGB: 3 }[type] ?? 0;
+}
+
 /** Read an appearance made only of plain stroked lines. Anything else is refused. */
 function readAppearance(form, rect) {
 	need(form instanceof PDFRawStream && !get(form.dict, 'OC'), 'unsupported appearance');
@@ -184,12 +214,13 @@ function readAppearance(form, rect) {
 	let tokens = source.replace(/%[^\r\n]*/g, ' ').replace(/[[\]]/g, ' $& ').replace(/\//g, ' /')
 		.split(/[\s\0]+/).filter(Boolean);
 
-	let state = { ctm: IDENTITY, width: 1, color: [0, 0, 0] };
+	let state = { ctm: IDENTITY, width: 1, color: [0, 0, 0], colorSize: 1 };
 	let saved = [];
 	let strokes = [];
 	let paths = [];
 	let args = [];
 	let current;
+	let rectangle;
 
 	let take = (count) => {
 		need(args.length === count, 'unsupported appearance');
@@ -200,7 +231,12 @@ function readAppearance(form, rect) {
 	let point = (x, y) => transform(multiply(state.ctm, base), x, y);
 	let curve = (a, b, end) => {
 		need(paths.length, 'unsupported appearance');
-		for (let t of [0.25, 0.5, 0.75, 1]) {
+		let length = Math.hypot(a[0] - current[0], a[1] - current[1]) + Math.hypot(b[0] - a[0], b[1] - a[1])
+			+ Math.hypot(end[0] - b[0], end[1] - b[1]);
+		// About one point apart, like Zotero's own pen. Its eraser only finds stored points.
+		let steps = Math.min(1000, Math.max(1, Math.ceil(length)));
+		for (let step = 1; step <= steps; step++) {
+			let t = step / steps;
 			let u = 1 - t;
 			paths.at(-1).push([0, 1].map(i => u ** 3 * current[i] + 3 * u * u * t * a[i]
 				+ 3 * u * t * t * b[i] + t ** 3 * end[i]));
@@ -223,6 +259,13 @@ function readAppearance(form, rect) {
 			case 'RG': state.color = rgb(take(3)); break;
 			case 'g': case 'J': case 'j': case 'M': case 'i': take(1); break;
 			case 'rg': take(3); break;
+			case 'CS':
+				need(args.length === 1 && args[0][0] === '/', 'unsupported appearance');
+				state.colorSize = colorSpaceSize(form.dict, args[0].slice(1));
+				need(state.colorSize, 'unsupported color');
+				state.color = [0, 0, 0];
+				break;
+			case 'SC': case 'SCN': state.color = rgb(take(state.colorSize)); break;
 			case 'd': need(/^\[ \] 0(\.0*)?$/.test(args.join(' ')), 'dashed ink'); break;
 			case 'gs':
 				need(args.length === 1 && args[0][0] === '/', 'unsupported appearance');
@@ -237,11 +280,28 @@ function readAppearance(form, rect) {
 			case 'c': n = take(6); curve(point(n[0], n[1]), point(n[2], n[3]), point(n[4], n[5])); break;
 			case 'v': n = take(4); curve(current, point(n[0], n[1]), point(n[2], n[3])); break;
 			case 'y': n = take(4); curve(point(n[0], n[1]), point(n[2], n[3]), point(n[2], n[3])); break;
+			case 're': {
+				n = take(4);
+				need(!paths.length && !rectangle, 'unsupported appearance');
+				let [a, b] = [point(n[0], n[1]), point(n[0] + n[2], n[1] + n[3])];
+				rectangle = [0, 1].map(i => Math.min(a[i], b[i])).concat([0, 1].map(i => Math.max(a[i], b[i])));
+				break;
+			}
+			// macOS Preview clips to the annotation box, which changes nothing.
+			case 'W': case 'W*':
+				take(0);
+				need(rectangle?.every((edge, i) => (i < 2 ? edge <= rect[i] + 0.5 : edge >= rect[i] - 0.5)), 'clipped ink');
+				break;
+			case 'n': take(0); paths = []; rectangle = undefined; break;
 			case 'S': {
 				take(0);
-				let matrix = multiply(state.ctm, base);
-				need([0, 1, 2, 3].every(i => close(matrix[i], IDENTITY[i], 0.02)), 'scaled appearance');
-				for (let path of paths) strokes.push({ path, width: state.width, color: state.color });
+				need(!rectangle, 'unsupported appearance');
+				let [a, b, c, d] = multiply(state.ctm, base);
+				let scale = Math.hypot(a, b);
+				need(scale > 0 && close(Math.hypot(c, d) / scale, 1, 0.02) && close((a * c + b * d) / scale ** 2, 0, 0.02),
+					'stretched appearance');
+				let width = state.width * (close(scale, 1, 0.02) ? 1 : scale);
+				for (let path of paths) strokes.push({ path, width, color: state.color });
 				paths = [];
 				break;
 			}
@@ -249,70 +309,95 @@ function readAppearance(form, rect) {
 		}
 		args = [];
 	}
-	need(!paths.length && !args.length, 'unsupported appearance');
+	need(strokes.length && !paths.length && !args.length, 'unsupported appearance');
 	return strokes;
 }
 
-function distance([x, y], [x1, y1], [x2, y2]) {
-	let [dx, dy] = [x2 - x1, y2 - y1];
-	let length = dx * dx + dy * dy;
-	let t = length ? Math.max(0, Math.min(1, ((x - x1) * dx + (y - y1) * dy) / length)) : 0;
-	return Math.hypot(x - x1 - t * dx, y - y1 - t * dy);
-}
-
-/** True if every point lies near the line. Starts at the last match, since both run in the same order. */
-function follows(points, line, tolerance) {
-	let segments = line.length - 1;
-	let last = 0;
-	return points.every((point) => {
-		for (let step = 0; step < segments; step++) {
-			let i = (last + step) % segments;
-			if (distance(point, line[i], line[i + 1]) <= tolerance) {
-				last = i;
-				return true;
-			}
-		}
-		return false;
-	});
-}
-
-/** The stored points can differ from what the page shows. Convert only when both agree. */
-function checkAppearance(annot, mark, color, rect) {
+/** The page shows the appearance, so its pen and shape win over the stored values. */
+function readVisible(annot, rect) {
 	let appearances = get(annot, 'AP');
-	if (!appearances) return;
 	need(appearances instanceof PDFDict, 'unsupported appearance');
 	let strokes = readAppearance(get(appearances, 'N'), rect);
-	let tolerance = Math.max(mark.width / 2, 0.5);
-	need(strokes.length === mark.paths.length, 'appearance does not match the ink');
-	strokes.forEach((stroke, i) => {
-		let points = [];
-		for (let j = 0; j < mark.paths[i].length; j += 2) points.push(mark.paths[i].slice(j, j + 2));
-		need(close(stroke.width, mark.width, 0.02)
-			&& stroke.color.every((n, c) => close(n, color[c]))
-			&& follows(stroke.path, points, tolerance)
-			&& follows(points, stroke.path, tolerance), 'appearance does not match the ink');
-	});
+	let [{ width, color }] = strokes;
+	need(strokes.every(stroke => close(stroke.width, width, 0.02)
+		&& stroke.color.every((n, i) => close(n, color[i]))), 'several pen styles in one mark');
+	return { width, color, paths: strokes.map(stroke => stroke.path.flat().map(round)) };
 }
 
-/** Return the popup window that belongs to this ink, after checking that nothing else uses either. */
-function checkLinks(annot, ref, annots, refCounts) {
-	let reason = 'linked to other objects';
-	let expected = 1;
-	let popupRef = annot.get(PDFName.of('Popup'));
-	if (popupRef) {
-		let popup = get(annot, 'Popup');
-		need(ref && popupRef instanceof PDFRef && popup instanceof PDFDict
-			&& nameOf(get(popup, 'Subtype')) === 'Popup'
-			&& popup.get(PDFName.of('Parent')) === ref, reason);
-		let listed = annots.asArray().filter(item => item === popupRef).length;
-		need(listed <= 1 && refCounts.get(popupRef) === 1 + listed, reason);
-		expected = 2;
+/** Without an appearance, PDF viewers draw the stored points. */
+function readStored(annot) {
+	let inkList = get(annot, 'InkList');
+	need(inkList instanceof PDFArray && inkList.size(), 'invalid ink paths');
+	let paths = Array.from({ length: inkList.size() }, (_, i) =>
+		numbers(inkList.lookup(i), 'invalid ink paths').map(round));
+	need(paths.every(path => path.length >= 2 && path.length % 2 === 0), 'invalid ink paths');
+	return { width: borderWidth(annot), color: rgb(numbers(get(annot, 'C'), 'unsupported color')), paths };
+}
+
+/** Width of a mark without an appearance. The PDF default is one point. */
+function borderWidth(annot) {
+	let style = get(annot, 'BS');
+	let border = get(annot, 'Border');
+	let value;
+	if (style instanceof PDFDict) {
+		need(['S', undefined].includes(nameOf(get(style, 'S'))), 'unsupported line style');
+		value = get(style, 'W');
 	}
-	need(!ref || refCounts.get(ref) === expected, reason);
-	return popupRef;
+	else if (border instanceof PDFArray) {
+		let dashes = border.size() > 3 ? border.lookup(3) : undefined;
+		need(!(dashes instanceof PDFArray && dashes.size()), 'unsupported line style');
+		value = border.size() > 2 ? border.lookup(2) : undefined;
+	}
+	need(!value || value instanceof PDFNumber, 'invalid width');
+	return value ? value.asNumber() : 1;
 }
 
-function readInk(annot, pageIndex, [, , pageWidth, pageHeight]) {
+/** Split paths into groups that Zotero can sync. Long lines share a point where they are cut. */
+function fitPaths(paths) {
+	let groups = [];
+	let size = Infinity;
+	for (let path of paths) {
+		for (let start = 0; start === 0 || start < path.length - 2; start += MAX_PATH_NUMBERS - 2) {
+			let piece = path.slice(start, start + MAX_PATH_NUMBERS);
+			let length = JSON.stringify(piece).length + 1;
+			if (size + length > MAX_POSITION_LENGTH - 100) {
+				groups.push([]);
+				size = 0;
+			}
+			groups.at(-1).push(piece);
+			size += length;
+		}
+	}
+	return groups;
+}
+
+/** Return the popup windows that belong to this ink, after checking that nothing else uses either. */
+function checkLinks(annot, ref, annots, refCounts) {
+	if (!ref) {
+		need(!annot.has(PDFName.of('Popup')), 'linked to other objects');
+		return [];
+	}
+	let own = annot.get(PDFName.of('Popup'));
+	// Some editors add a new popup and leave the old one on the page.
+	let popups = new Set(annots.asArray().filter((item, i) => {
+		let other = item instanceof PDFRef ? annots.lookup(i) : null;
+		return other instanceof PDFDict && nameOf(get(other, 'Subtype')) === 'Popup'
+			&& other.get(PDFName.of('Parent')) === ref;
+	}));
+	if (own) popups.add(own);
+	for (let popupRef of popups) {
+		let popup = popupRef instanceof PDFRef ? annot.context.lookup(popupRef) : null;
+		let listed = annots.asArray().filter(item => item === popupRef).length;
+		need(popup instanceof PDFDict && nameOf(get(popup, 'Subtype')) === 'Popup'
+			&& popup.get(PDFName.of('Parent')) === ref && listed <= 1
+			&& refCounts.get(popupRef) === listed + (popupRef === own ? 1 : 0), 'linked to other objects');
+	}
+	need(refCounts.get(ref) === 1 + popups.size, 'linked to other objects');
+	return [...popups];
+}
+
+/** One annotation can become several marks when it is too long for Zotero. */
+function readInk(annot, pageIndex, view) {
 	let flags = get(annot, 'F');
 	need(!flags || (flags instanceof PDFNumber && !(flags.asNumber() & ~PRINT_FLAG)), 'hidden or locked ink');
 	for (let key of ['A', 'AA', 'AS', 'BE', 'IRT', 'OC', 'Path']) {
@@ -325,53 +410,53 @@ function readInk(annot, pageIndex, [, , pageWidth, pageHeight]) {
 	let blend = get(annot, 'BM');
 	need(!blend || nameOf(blend) === 'Normal', 'blended ink');
 
-	let border = get(annot, 'BS');
-	let widthValue = border instanceof PDFDict ? get(border, 'W') : undefined;
-	need(widthValue instanceof PDFNumber && round(widthValue.asNumber()) > 0
-		&& Number.isFinite(widthValue.asNumber()), 'missing or invalid width');
-	let style = get(border, 'S');
-	need(!style || nameOf(style) === 'S', 'unsupported line style');
-	let color = rgb(numbers(get(annot, 'C'), 'unsupported color'));
-
-	let inkList = get(annot, 'InkList');
-	need(inkList instanceof PDFArray && inkList.size(), 'invalid ink paths');
-	let paths = Array.from({ length: inkList.size() }, (_, i) =>
-		numbers(inkList.lookup(i), 'invalid ink paths').map(round));
-	need(paths.every(path => path.length >= 4 && path.length % 2 === 0), 'invalid ink paths');
-
 	let rect = box(get(annot, 'Rect'), 'invalid ink bounds');
-	let inside = (n, axis, min, max) => n >= min[axis] - 0.5 && n <= max[axis] + 0.5;
-	for (let path of paths) {
-		need(path.every((n, i) => inside(n, i % 2, [0, 0], [pageWidth, pageHeight])), 'ink outside the page');
-		need(path.every((n, i) => inside(n, i % 2, rect, rect.slice(2))), 'invalid ink bounds');
-	}
+	let pen = get(annot, 'AP') ? readVisible(annot, rect) : readStored(annot);
+	let width = round(pen.width);
+	need(width > 0 && Number.isFinite(width), 'invalid width');
+	// A dot needs two points to survive a PDF export from Zotero.
+	let paths = pen.paths.map(path => (path.length === 2 ? [...path, ...path] : path));
+
+	let within = (area, margin) => (n, i) => n >= area[i % 2] - margin && n <= area[i % 2 + 2] + margin;
+	need(paths.every(path => path.every(within(rect, 0.5))), 'invalid ink bounds');
+	let visible = within(view, 0);
+	need(paths.some(path => path.some((_, i) => i % 2 === 0 && visible(path[i], 0) && visible(path[i + 1], 1))),
+		'ink outside the page');
 
 	let comment = text(get(annot, 'Contents'));
 	need(comment || !get(annot, 'RC'), 'unsupported rich text comment');
-	let mark = {
-		pageIndex, paths, width: round(widthValue.asNumber()), color: hex(color),
-		author: text(get(annot, 'T')), comment,
-	};
-	need(JSON.stringify({ pageIndex, width: mark.width, paths }).length <= MAX_POSITION_LENGTH, 'ink is too long');
-	checkAppearance(annot, mark, color, rect);
-	return mark;
+	return fitPaths(paths).map((group, i) => ({
+		pageIndex, paths: group, width, color: hex(pen.color),
+		author: text(get(annot, 'T')), comment: i ? '' : comment,
+	}));
 }
 
 const isZotero = annot => text(get(annot, 'NM')).startsWith('Zotero-')
 	|| annot.keys().some(key => key.decodeText().startsWith('Zotero:'));
 
 async function scan(bytes) {
+	try {
+		return await findMarks(bytes);
+	}
+	catch (error) {
+		if (error instanceof Refusal) throw error;
+		// Library errors and broken structure mean nothing to a reader of the dialog.
+		throw new Error('This PDF could not be read. It may be damaged.', { cause: error });
+	}
+}
+
+async function findMarks(bytes) {
 	let { doc, pages, refCounts } = await open(bytes);
 	let result = { pages: [], marks: [], skipped: [] };
 	let removals = [];
 
 	pages.forEach((page, pageIndex) => {
-		let media = box(page.node.MediaBox(), 'invalid page box');
-		result.pages.push({ width: media[2] - media[0], height: media[3] - media[1] });
+		let { view, problem, info } = readPage(page);
+		result.pages.push(info);
 		let annots = page.node.Annots();
 		if (!annots) return;
-		let problem = pageProblem(page, media);
 		let annotsRef = page.node.get(PDFName.of('Annots'));
+		if (pages.some((other, i) => i !== pageIndex && other.ref === page.ref)) problem ??= 'page appears twice';
 		if (annotsRef instanceof PDFRef && refCounts.get(annotsRef) !== 1) problem ??= 'linked to other objects';
 
 		for (let i = 0; i < annots.size(); i++) {
@@ -384,9 +469,9 @@ async function scan(bytes) {
 				need(type === 'Ink', `unsupported annotation type: ${type}`);
 				need(!problem, problem);
 				let entry = annots.get(i);
-				let popup = checkLinks(annot, entry instanceof PDFRef ? entry : null, annots, refCounts);
-				result.marks.push(readInk(annot, pageIndex, media));
-				removals.push({ annots, entries: [entry, popup] });
+				let popups = checkLinks(annot, entry instanceof PDFRef ? entry : null, annots, refCounts);
+				result.marks.push(...readInk(annot, pageIndex, view));
+				removals.push({ annots, entries: [entry, ...popups] });
 			}
 			catch (error) {
 				result.skipped.push({
@@ -409,9 +494,9 @@ export async function convertPDF(bytes) {
 	let { doc, result: { marks }, removals } = await scan(bytes);
 	if (!marks.length) return { bytes: new Uint8Array(bytes), marks };
 	for (let { annots, entries } of removals) {
-		// The popup is the comment window of the mark. Its text is already in mark.comment.
+		// A popup is the comment window of the mark. Its text is already in mark.comment.
 		for (let entry of entries) {
-			let index = entry ? annots.asArray().indexOf(entry) : -1;
+			let index = annots.asArray().indexOf(entry);
 			if (index !== -1) annots.remove(index);
 		}
 	}

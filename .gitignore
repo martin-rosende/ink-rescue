@@ -6,3 +6,4 @@ dist/
 .env*
 
 !output/pdf/field-notes.pdf
+!test/inks.pdf
