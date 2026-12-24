@@ -1,0 +1,8 @@
+node_modules/
+dist/
+.DS_Store
+*.pdf
+*.xpi
+.env*
+
+!output/pdf/field-notes.pdf
