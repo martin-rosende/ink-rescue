@@ -8,7 +8,6 @@ import {
   transformPathToSvg,
   normalizeReport,
   summarizeReport,
-  nextMarkedPageIndex,
   buildPagePreviewModel,
   preview,
 } from '../src/preview.js';
@@ -326,15 +325,6 @@ test('summarizeReport groups counts, reasons, pages, and chooses initial marked 
   ]);
 });
 
-test('nextMarkedPageIndex advances and wraps across marked pages', () => {
-  assert.equal(nextMarkedPageIndex([1, 4, 7], 1), 4);
-  assert.equal(nextMarkedPageIndex([1, 4, 7], 4), 7);
-  assert.equal(nextMarkedPageIndex([1, 4, 7], 7), 1);
-  assert.equal(nextMarkedPageIndex([2], 2), -1);
-  assert.equal(nextMarkedPageIndex([2], 0), 2);
-  assert.equal(nextMarkedPageIndex([], 0), -1);
-});
-
 test('normalizeReport and buildPagePreviewModel handle malformed/empty inputs safely', () => {
   const normalized = normalizeReport(null);
   assert.deepEqual(normalized, { pages: [], marks: [], skipped: [] });
@@ -415,7 +405,7 @@ test('preview builds XHTML dialog and SVG preview, sanitizes untrusted text, and
   assert.ok(mainSvg);
   assert.equal(mainSvg.namespaceURI, SVG_NS);
   assert.equal(mainSvg.getAttribute('viewBox'), '0 0 600 800');
-  assert.match(mainSvg.getAttribute('aria-label'), /Ink-only preview of page 2 of 2: 2 recoverable strokes/);
+  assert.match(mainSvg.getAttribute('aria-label'), /Page 2 of 2: 2 editable marks/);
 
   const strokePaths = findAll(mainSvg, (n) => n.tagName === 'path');
   assert.equal(strokePaths.length, 2);
@@ -429,13 +419,12 @@ test('preview builds XHTML dialog and SVG preview, sanitizes untrusted text, and
   // Verify copy & counts & untrusted text stored safely as textContent.
   const fullText = dialog.textContent;
   assert.match(fullText, /<b>Paper<\/b>\.pdf/);
-  assert.match(fullText, /Ink-only page preview/);
-  assert.match(fullText, /original PDF remains untouched/i);
-  assert.match(fullText, /unsupported items stay embedded/i);
+  assert.match(fullText, /2 marks you can edit/);
+  assert.match(fullText, /original PDF stays as it is/);
   assert.match(fullText, /Transparent ink/);
   assert.match(fullText, /<script>evil\(\)<\/script>/);
 
-  const acceptBtn = findButtonByText(dialog, 'Create working copy');
+  const acceptBtn = findButtonByText(dialog, 'Create editable copy');
   assert.ok(acceptBtn);
   assert.equal(acceptBtn.disabled, false);
   assert.equal(doc.activeElement, acceptBtn);
@@ -459,12 +448,12 @@ test('preview disables import on zero marks and handles Cancel, Escape, and unlo
     });
 
     const dialog = xulRoot.childNodes.find((n) => n.tagName === 'dialog');
-    const acceptBtn = findButtonByText(dialog, 'Create working copy');
-    assert.equal(acceptBtn.disabled, true);
-    assert.equal(acceptBtn.getAttribute('aria-disabled'), 'true');
+    const acceptBtn = findButtonByText(dialog, 'Create editable copy');
+    assert.equal(acceptBtn.hidden, true);
+    assert.match(dialog.textContent, /No editable ink found/);
     assert.match(dialog.textContent, /Flattened scan/);
 
-    const cancelBtn = findButtonByText(dialog, 'Cancel');
+    const cancelBtn = findButtonByText(dialog, 'Close');
     assert.equal(win.document.activeElement, cancelBtn);
     cancelBtn.click();
     assert.equal(await promise, false);
@@ -482,7 +471,7 @@ test('preview disables import on zero marks and handles Cancel, Escape, and unlo
     });
     const dialog = xulRoot.childNodes.find((n) => n.tagName === 'dialog');
     const evt = createEvent('keydown', { key: 'Escape' });
-    dialog.dispatchEvent(evt);
+    win.dispatchEvent(evt);
     assert.equal(evt.defaultPrevented, true);
     assert.equal(await promise, false);
     assert.equal(xulRoot.childNodes.includes(dialog), false);
@@ -537,65 +526,60 @@ test('preview supports page navigation buttons, keyboard arrows, and Tab focus w
 
   const dialog = xulRoot.childNodes.find((n) => n.tagName === 'dialog');
   const mainSvg = findAll(dialog, (n) => n.tagName === 'svg' && n.getAttribute('class') === 'ir-svg')[0];
-  const prevBtn = findButtonByText(dialog, 'Previous');
-  const nextBtn = findButtonByText(dialog, 'Next');
-  const nextMarkedBtn = findButtonByText(dialog, 'Next with ink');
-  const closeBtn = findAll(dialog, (n) => n.getAttribute('aria-label') === 'Close preview')[0];
-  const acceptBtn = findButtonByText(dialog, 'Create working copy');
+  const labeled = label => findAll(dialog, (n) => n.getAttribute('aria-label') === label)[0];
+  const [prevBtn, nextBtn, page3] = ['Previous page', 'Next page', 'Page 3, 1 mark'].map(labeled);
+  const acceptBtn = findButtonByText(dialog, 'Create editable copy');
 
   // Starts on page 1 (index 0)
   assert.equal(prevBtn.disabled, true);
   assert.equal(nextBtn.disabled, false);
-  assert.equal(nextMarkedBtn.disabled, false);
-  assert.match(mainSvg.getAttribute('aria-label'), /page 1 of 3: 1 recoverable stroke/);
+  assert.equal(labeled('Page 1, 1 mark').getAttribute('aria-current'), 'page');
+  assert.match(mainSvg.getAttribute('aria-label'), /Page 1 of 3: 1 editable mark/);
 
   // Click Next -> empty page 2 (index 1)
   nextBtn.click();
   assert.equal(prevBtn.disabled, false);
   assert.equal(nextBtn.disabled, false);
-  assert.match(mainSvg.getAttribute('aria-label'), /page 2 of 3: 0 recoverable strokes/);
+  assert.match(mainSvg.getAttribute('aria-label'), /Page 2 of 3: 0 editable marks/);
   assert.equal(findAll(mainSvg, (n) => n.tagName === 'path').length, 0);
 
-  // Click Next with ink -> page 3 (index 2)
-  nextMarkedBtn.click();
+  // Click the chip of page 3 (index 2)
+  page3.click();
+  assert.equal(page3.getAttribute('aria-current'), 'page');
   assert.equal(nextBtn.disabled, true);
-  assert.match(mainSvg.getAttribute('aria-label'), /page 3 of 3: 1 recoverable stroke/);
+  assert.match(mainSvg.getAttribute('aria-label'), /Page 3 of 3: 1 editable mark/);
   assert.equal(findAll(mainSvg, (n) => n.tagName === 'path')[0].getAttribute('stroke'), '#22c55e');
 
   // ArrowLeft returns to page 2
   dialog.dispatchEvent(createEvent('keydown', { key: 'ArrowLeft' }));
-  assert.match(mainSvg.getAttribute('aria-label'), /page 2 of 3/);
+  assert.match(mainSvg.getAttribute('aria-label'), /Page 2 of 3/);
 
   // Clicking Previous while focused moves to page 1 and preserves focus on an enabled control
   prevBtn.focus();
   prevBtn.click();
-  assert.match(mainSvg.getAttribute('aria-label'), /page 1 of 3/);
+  assert.match(mainSvg.getAttribute('aria-label'), /Page 1 of 3/);
   assert.equal(prevBtn.disabled, true);
   assert.equal(doc.activeElement, nextBtn);
 
   // PageDown advances page
   dialog.dispatchEvent(createEvent('keydown', { key: 'PageDown' }));
-  assert.match(mainSvg.getAttribute('aria-label'), /page 2 of 3/);
+  assert.match(mainSvg.getAttribute('aria-label'), /Page 2 of 3/);
 
-  // Tab wraps from acceptBtn (last enabled control) to closeBtn (first enabled control)
+  // Tab wraps around the enabled controls
   acceptBtn.focus();
   const tabEvt = createEvent('keydown', { key: 'Tab', shiftKey: false });
   dialog.dispatchEvent(tabEvt);
   assert.equal(tabEvt.defaultPrevented, true);
-  assert.equal(doc.activeElement, closeBtn);
-
-  // Shift+Tab wraps from closeBtn back to acceptBtn
-  const shiftTabEvt = createEvent('keydown', { key: 'Tab', shiftKey: true });
-  dialog.dispatchEvent(shiftTabEvt);
-  assert.equal(shiftTabEvt.defaultPrevented, true);
+  assert.equal(doc.activeElement, prevBtn);
+  dialog.dispatchEvent(createEvent('keydown', { key: 'Tab', shiftKey: true }));
   assert.equal(doc.activeElement, acceptBtn);
 
-  closeBtn.click();
+  labeled('Close preview').click();
   assert.equal(await promise, false);
   assert.equal(win.listenerCount(), 0);
 });
 
-test('preview handles window-level Escape, programmatic close, and single-page UI cleanly', async () => {
+test('preview handles window-level Escape, outside close, and single-page UI cleanly', async () => {
   // Window capture Escape cancels even when focus escaped dialog
   {
     const { win, xulRoot, createEvent } = createMockDom();
@@ -605,8 +589,7 @@ test('preview handles window-level Escape, programmatic close, and single-page U
       skipped: [],
     });
     const dialog = xulRoot.childNodes.find((n) => n.tagName === 'dialog');
-    const nextMarkedBtn = findButtonByText(dialog, 'Next with ink');
-    assert.equal(nextMarkedBtn.hidden, true);
+    assert.equal(findAll(dialog, n => n.tagName === 'nav')[0].hidden, true);
 
     win.dispatchEvent(createEvent('keydown', { key: 'Escape' }));
     assert.equal(await promise, false);
@@ -614,20 +597,7 @@ test('preview handles window-level Escape, programmatic close, and single-page U
     assert.equal(win.listenerCount(), 0);
   }
 
-  // Programmatic dialog.close('accept') resolves true; dialog.close() resolves false
-  {
-    const { win, xulRoot } = createMockDom();
-    const pAccept = preview(win, 'close-accept.pdf', {
-      pages: [{ width: 612, height: 792 }],
-      marks: [{ pageIndex: 0, paths: [[10, 10, 20, 20]], width: 2, color: '#000000', author: '', comment: '' }],
-      skipped: [],
-    });
-    const dialog = xulRoot.childNodes.find((n) => n.tagName === 'dialog');
-    dialog.close('accept');
-    assert.equal(await pAccept, true);
-    assert.equal(xulRoot.childNodes.includes(dialog), false);
-  }
-
+  // Closing the dialog from outside cancels
   {
     const { win, xulRoot } = createMockDom();
     const pDismiss = preview(win, 'close-dismiss.pdf', {
@@ -660,7 +630,7 @@ test('preview cleans up dialog and listeners if showModal throws', async () => {
   assert.equal(win.listenerCount(), 0);
 });
 
-test('Fit ink zooms to a small note and Full page restores its position', async () => {
+test('Zoom to ink shows a small note and Whole page restores its position', async () => {
   const { win, xulRoot } = createMockDom();
   const pending = preview(win, 'notes.pdf', {
     pages: [{ width: 600, height: 800 }],
@@ -669,10 +639,10 @@ test('Fit ink zooms to a small note and Full page restores its position', async 
   });
   const dialog = xulRoot.childNodes.find(n => n.tagName === 'dialog');
   const svg = findAll(dialog, n => n.getAttribute('class') === 'ir-svg')[0];
-  assert.match(dialog.textContent, /Existing Zotero notes stay with the original/);
-  findButtonByText(dialog, 'Fit ink').click();
+  assert.match(dialog.textContent, /Zotero notes on it are not copied/);
+  findButtonByText(dialog, 'Zoom to ink').click();
   assert.equal(svg.getAttribute('viewBox'), '7 37 106 76');
-  findButtonByText(dialog, 'Full page').click();
+  findButtonByText(dialog, 'Whole page').click();
   assert.equal(svg.getAttribute('viewBox'), '0 0 600 800');
   findButtonByText(dialog, 'Cancel').click();
   assert.equal(await pending, false);
@@ -685,4 +655,33 @@ test('rotated and cropped pages are drawn as Zotero shows them', () => {
   });
   assert.deepEqual(pages, [{ width: 300, height: 200 }]);
   assert.deepEqual(marks[0].paths, [[0, 200, 300, 0]]);
+});
+
+test('the real page appears behind the ink, and late pictures of other pages are ignored', async () => {
+  const { win, xulRoot } = createMockDom();
+  const waiting = [];
+  const pending = preview(win, 'notes.pdf', {
+    pages: [{ width: 600, height: 800 }, { width: 600, height: 800 }],
+    marks: [{ pageIndex: 0, paths: [[20, 750, 100, 700]], color: '#000000', width: 2, evenWidth: true }],
+    skipped: [{ pageIndex: 0, reason: 'unsupported annotation type: Line' }, { pageIndex: 0, reason: 'unsupported annotation type: Circle' }],
+  }, pageIndex => new Promise((resolve, reject) => waiting.push({ pageIndex, resolve, reject })));
+  const dialog = xulRoot.childNodes.find(n => n.tagName === 'dialog');
+  const images = () => findAll(dialog, n => n.tagName === 'image').map(n => n.getAttribute('href'));
+  const svg = findAll(dialog, n => n.getAttribute('class')?.startsWith('ir-svg'))[0];
+  assert.match(dialog.textContent, /1 mark will have an even line/);
+  assert.match(dialog.textContent, /Shapes2/);
+  assert.equal(svg.getAttribute('class'), 'ir-svg ir-highlight');
+  findButtonByText(dialog, 'Highlight ink').click();
+  assert.equal(svg.getAttribute('class'), 'ir-svg');
+  findAll(dialog, n => n.getAttribute('aria-label') === 'Next page')[0].click();
+  waiting[0].resolve('blob:first');
+  waiting[1].resolve('blob:second');
+  await new Promise(setImmediate);
+  assert.deepEqual(images(), ['blob:second']);
+  findAll(dialog, n => n.getAttribute('aria-label') === 'Previous page')[0].click();
+  waiting[2].reject(new Error('Broken page'));
+  await new Promise(setImmediate);
+  assert.deepEqual(images(), []);
+  findButtonByText(dialog, 'Cancel').click();
+  assert.equal(await pending, false);
 });

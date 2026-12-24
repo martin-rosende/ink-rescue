@@ -29,7 +29,7 @@ export function createImporter(api) {
 
       const bytes = await api.read(source);
       const report = await api.analyze(bytes);
-      if (!await api.preview(source, report) || !report.marks.length) return;
+      if (!await api.preview(source, report, bytes) || !report.marks.length) return;
       finished = api.showProgress();
       const result = await api.convert(bytes);
       if (JSON.stringify(result.marks) !== JSON.stringify(report.marks)) {

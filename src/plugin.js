@@ -1,4 +1,5 @@
 import { analyzePDF, convertPDF } from './pdf.js';
+import { createPageRenderer } from './page.js';
 import { preview } from './preview.js';
 import { createImporter } from './import.js';
 
@@ -74,9 +75,15 @@ function showProgress() {
 
 const rescue = createImporter({
   findCopy, read, analyze: analyzePDF, convert: convertPDF, attach, save, showProgress,
-  preview: (source, report) => preview(Zotero.getMainWindow(), source.attachmentFilename, {
-    ...report, hasNativeNotes: source.getAnnotations().some(item => !item.annotationIsExternal),
-  }),
+  async preview(source, report, bytes) {
+    const win = Zotero.getMainWindow();
+    const pages = createPageRenderer(win, bytes);
+    try {
+      return await preview(win, source.attachmentFilename, {
+        ...report, hasNativeNotes: source.getAnnotations().some(item => !item.annotationIsExternal),
+      }, pages.draw);
+    } finally { pages.close(); }
+  },
   newKey: () => Zotero.DataObjectUtilities.generateKey(),
   remember: (source, copy) => Zotero.Prefs.set(copyPref(source), copy.key),
   trash: copy => Zotero.Items.trashTx(copy.id),

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import { PDFDocument, PDFHexString, PDFName, PDFRawStream, degrees } from 'pdf-lib';
+import { PDFDocument, PDFHexString, PDFName, PDFRawStream, PDFRef, degrees } from 'pdf-lib';
 import { analyzePDF, convertPDF, transform } from '../src/pdf.js';
 import { acrobatPDF, appearance, ink, makePDF, str } from './fixtures.js';
 
@@ -196,8 +196,10 @@ test('curves become points close enough for the Zotero eraser', async () => {
 
 for (let [name, content, reason, extra] of [
 	['empty', '', 'unsupported appearance'],
-	['two pens', `${STROKE} 5 w 10 90 m 20 90 l S`, 'several pen styles in one mark'],
-	['filled shape', '1 0 0 rg 10 10 m 50 60 l 100 100 l f', 'unsupported appearance'],
+	['two colors', `${STROKE} 0 0 1 RG 10 90 m 20 90 l S`, 'several colors in one mark'],
+	['filled shape', '1 0 0 rg 10 10 m 50 60 l 100 100 l f', 'drawing differs from its stored points'],
+	['line and filled shape', `${STROKE} 1 0 0 rg 10 10 m 50 60 l 100 100 l f`, 'unsupported appearance'],
+	['filled shape with a border', '1 0 0 RG 1 0 0 rg 2 w 10 10 m 50 60 l 100 100 l B', 'unsupported appearance'],
 	['image', '/Im0 Do', 'unsupported appearance'],
 	['unpainted path', '10 10 m 100 100 l', 'unsupported appearance'],
 	['dashes', STROKE.replace(' S', ' [3 2] 0 d S'), 'dashed ink'],
@@ -278,6 +280,72 @@ test('a page listed twice does not block the rest of the file', async () => {
 	let { marks, skipped } = await analyzePDF(await doc.save({ useObjectStreams: false }));
 	assert.deepEqual(marks.map(mark => mark.pageIndex), [0]);
 	assert.deepEqual(skipped.map(item => [item.pageIndex, item.reason]), [[1, 'page appears twice'], [2, 'page appears twice']]);
+});
+
+test('pen pressure becomes one line with the average width', async () => {
+	let content = '1 0 0 RG 1 w 10 10 m 10 10 l S 1 w 10 10 m 20 10 l S 3 w 20 10 m 50 10 l S 2 w 60 60 m 70 60 l S';
+	let bytes = await makePDF(doc => [ink({ InkList: null, C: null, BS: null, AP: appearance(doc, content) })]);
+	let { marks: [mark] } = await analyzePDF(bytes);
+	assert.deepEqual(mark.paths, [[10, 10, 20, 10, 50, 10], [60, 60, 70, 60]]);
+	assert.equal(mark.width, 2.4);
+	assert.equal(mark.evenWidth, true);
+});
+
+// PDF Expert and Drawboard fill the outline of the line instead of stroking it.
+test('a filled outline becomes its stored line with the width of the outline', async () => {
+	let read = async (content, extra) => {
+		let bytes = await makePDF(doc => [ink({ InkList: [[10, 50, 90, 50]], BS: { W: 9 }, AP: appearance(doc, content), ...extra })]);
+		return analyzePDF(bytes);
+	};
+	let outline = '0 0 1 rg 10 47 m 90 47 l 94 47 94 53 90 53 c 10 53 l 6 53 6 47 10 47 c';
+	for (let paint of ['f', 'h f*', 'h 0 0 1 RG 0 w B*']) {
+		let { marks: [mark] } = await read(`${outline} ${paint}`, { BE: { S: 'S' } });
+		assert.deepEqual([mark.paths, mark.color, mark.evenWidth], [[[10, 50, 90, 50]], '#0000ff', undefined]);
+		assert.ok(Math.abs(mark.width - 6) < 0.1);
+	}
+	let taper = await read('10 49 m 40 48 l 70 47 l 90 45 l 90 55 l 70 53 l 40 52 l 10 51 l f');
+	assert.equal(taper.marks[0].evenWidth, true);
+
+	let reason = 'drawing differs from its stored points';
+	let loop = { InkList: [[10, 10, 90, 10, 90, 90, 10, 90, 10, 10]] };
+	for (let [content, extra] of [
+		['10 67 m 90 67 l 90 73 l 10 73 l f'], // elsewhere
+		['10 47 m 50 47 l 50 53 l 10 53 l f'], // half of the line
+		['8 8 m 92 8 l 92 92 l 8 92 l f', loop], // a filled square, not a line around it
+	]) assert.deepEqual((await read(content, extra)).skipped, [{ pageIndex: 0, reason }]);
+	assert.equal((await read('8 8 m 92 8 l 92 92 l 8 92 l h 12 12 m 12 88 l 88 88 l 88 12 l h f', loop)).marks.length, 1);
+});
+
+test('marks on pages merged by another tool are recovered', async () => {
+	let source = await PDFDocument.load(await makePDF(() => [ink()]));
+	let page = source.getPage(0);
+	page.node.Annots().lookup(0).set(PDFName.of('P'), page.ref);
+	let merged = await PDFDocument.create();
+	merged.addPage((await merged.copyPages(source, [0]))[0]);
+	let bytes = await merged.save();
+	assert.equal((await analyzePDF(bytes)).marks.length, 1);
+	assert.deepEqual(await subtypes((await convertPDF(bytes)).bytes), []);
+});
+
+test('a reused object number is refused, so deleted marks cannot come back', async () => {
+	let bytes = await makePDF((doc) => {
+		let old = doc.context.register(doc.context.obj({ Type: 'Annot', Subtype: 'Stamp', Rect: [0, 0, 9, 9] }));
+		doc.context.assign(PDFRef.of(old.objectNumber, 1), doc.context.obj({}));
+		return [old, ink()];
+	});
+	await assert.rejects(analyzePDF(bytes), /still contains deleted parts/);
+});
+
+test('white correction ink stays in the PDF', async () => {
+	await assertSkipped(await makePDF(() => [ink({ C: [1, 1, 1] })]), 'white ink');
+});
+
+test('a popup copied from another page does not block its mark', async () => {
+	let bytes = await makePDF((doc) => {
+		let old = doc.context.register(doc.context.obj(ink()));
+		return [ink({ Popup: doc.context.register(doc.context.obj({ Subtype: 'Popup', Rect: [0, 0, 9, 9], Parent: old })) })];
+	});
+	assert.equal((await convertPDF(bytes)).marks.length, 1);
 });
 
 test('a leftover second popup leaves with its mark', async () => {

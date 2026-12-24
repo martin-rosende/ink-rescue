@@ -1,5 +1,5 @@
 /**
- * Accessible XHTML/SVG preview dialog for Ink Rescue in Zotero's main XUL window.
+ * Preview dialog for Ink Rescue in Zotero's main XUL window.
  */
 
 import { transform } from './pdf.js';
@@ -15,527 +15,299 @@ const HEX_COLOR_RE = /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{4}|[0-9a-fA-F]{6}|[0-9a-fA
 
 let dialogSequence = 0;
 
+// Words for a reader instead of PDF terms.
+const REASONS = {
+  'transparent ink': 'Transparent ink',
+  'blended ink': 'Highlighter',
+  'hidden or locked ink': 'Hidden or locked ink',
+  'white ink': 'White correction ink',
+  Stamp: 'Stamps',
+  FreeText: 'Text boxes',
+  Line: 'Shapes',
+  Square: 'Shapes',
+  Circle: 'Shapes',
+  Polygon: 'Shapes',
+  PolyLine: 'Shapes',
+};
+
 const SCOPED_CSS = `
 .ink-rescue-dialog {
   --ir-bg: #ffffff;
-  --ir-surface: #f8fafc;
-  --ir-surface-2: #f1f5f9;
-  --ir-stage: #e6ebed;
-  --ir-border: #cbd5e1;
-  --ir-border-subtle: #e2e8f0;
-  --ir-text: #0f172a;
-  --ir-muted: #475569;
-  --ir-accent: #096b59;
-  --ir-accent-hover: #005445;
-  --ir-accent-text: #ffffff;
-  --ir-accent-soft: #edf8f5;
-  --ir-accent-soft-border: #c5e3db;
-  --ir-accent-soft-text: #085846;
-  --ir-warn-soft: #fffbeb;
-  --ir-warn-border: #fde68a;
-  --ir-warn-text: #92400e;
-  --ir-focus: #2563eb;
-  --ir-shadow: 0 24px 48px -12px rgba(15, 23, 42, 0.28);
-  --ir-paper-shadow: 0 4px 16px rgba(15, 23, 42, 0.14);
+  --ir-stage: #eceeed;
+  --ir-line: rgba(16, 32, 28, 0.1);
+  --ir-hover: rgba(16, 32, 28, 0.06);
+  --ir-text: #17211e;
+  --ir-muted: #5a6763;
+  --ir-accent: #0a6f5c;
+  --ir-accent-hover: #075a4a;
+  --ir-on-accent: #ffffff;
+  --ir-float: rgba(255, 255, 255, 0.92);
+  --ir-shadow: 0 30px 80px -20px rgba(10, 25, 20, 0.45);
 
   box-sizing: border-box;
   margin: auto;
   padding: 0;
-  width: min(880px, calc(100vw - 40px));
-  max-width: calc(100vw - 40px);
-  max-height: min(700px, calc(100vh - 40px));
-  display: flex;
-  flex-direction: column;
+  width: min(1060px, calc(100vw - 48px));
+  height: min(760px, calc(100vh - 48px));
+  max-width: none;
+  max-height: none;
   overflow: hidden;
-  border: 1px solid var(--ir-border);
-  border-radius: 12px;
+  border: 0;
+  border-radius: 16px;
   background: var(--ir-bg);
   color: var(--ir-text);
   box-shadow: var(--ir-shadow);
-  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
-  font-size: 13px;
-  line-height: 1.45;
+  font: 13px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
   text-align: left;
-  color-scheme: light dark;
 }
 
-.ink-rescue-dialog:not([open]) {
-  display: none;
+.ink-rescue-dialog[open] {
+  display: grid;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr) 312px;
 }
 
-.ink-rescue-dialog [hidden] {
-  display: none !important;
-}
-
-.ink-rescue-dialog::backdrop {
-  background: rgba(15, 23, 42, 0.5);
-}
+.ink-rescue-dialog [hidden] { display: none !important; }
+.ink-rescue-dialog * { box-sizing: border-box; }
+.ink-rescue-dialog::backdrop { background: rgba(12, 20, 18, 0.45); }
 
 @media (prefers-color-scheme: dark) {
   .ink-rescue-dialog {
-    --ir-bg: #181b20;
-    --ir-surface: #20242b;
-    --ir-surface-2: #282d36;
-    --ir-stage: #0f1217;
-    --ir-border: #363d49;
-    --ir-border-subtle: #2b313b;
-    --ir-text: #f1f5f9;
-    --ir-muted: #94a3b8;
-    --ir-accent: #2563eb;
-    --ir-accent-hover: #1d4ed8;
-    --ir-accent-text: #ffffff;
-    --ir-accent-soft: rgba(37, 99, 235, 0.18);
-    --ir-accent-soft-border: rgba(96, 165, 250, 0.36);
-    --ir-accent-soft-text: #bfdbfe;
-    --ir-warn-soft: rgba(217, 119, 6, 0.16);
-    --ir-warn-border: rgba(251, 191, 36, 0.34);
-    --ir-warn-text: #fde68a;
-    --ir-focus: #60a5fa;
-    --ir-shadow: 0 24px 56px -12px rgba(0, 0, 0, 0.68);
-    --ir-paper-shadow: 0 6px 20px rgba(0, 0, 0, 0.45);
+    --ir-bg: #1f2322;
+    --ir-stage: #141716;
+    --ir-line: rgba(255, 255, 255, 0.1);
+    --ir-hover: rgba(255, 255, 255, 0.08);
+    --ir-text: #eef2f0;
+    --ir-muted: #a3afab;
+    --ir-accent: #4cc9ab;
+    --ir-accent-hover: #6ad8be;
+    --ir-on-accent: #06231c;
+    --ir-float: rgba(38, 43, 41, 0.94);
+    --ir-shadow: 0 30px 80px -20px rgba(0, 0, 0, 0.8);
   }
-
-  .ink-rescue-dialog::backdrop {
-    background: rgba(2, 6, 23, 0.72);
-  }
-}
-
-:root[lwt-default-theme-in-dark-mode] .ink-rescue-dialog,
-:root[theme="dark"] .ink-rescue-dialog,
-:root[data-theme="dark"] .ink-rescue-dialog {
-  --ir-bg: #181b20;
-  --ir-surface: #20242b;
-  --ir-surface-2: #282d36;
-  --ir-stage: #0f1217;
-  --ir-border: #363d49;
-  --ir-border-subtle: #2b313b;
-  --ir-text: #f1f5f9;
-  --ir-muted: #94a3b8;
-  --ir-accent: #2563eb;
-  --ir-accent-hover: #1d4ed8;
-  --ir-accent-text: #ffffff;
-  --ir-accent-soft: rgba(37, 99, 235, 0.18);
-  --ir-accent-soft-border: rgba(96, 165, 250, 0.36);
-  --ir-accent-soft-text: #bfdbfe;
-  --ir-warn-soft: rgba(217, 119, 6, 0.16);
-  --ir-warn-border: rgba(251, 191, 36, 0.34);
-  --ir-warn-text: #fde68a;
-  --ir-focus: #60a5fa;
-  --ir-shadow: 0 24px 56px -12px rgba(0, 0, 0, 0.68);
-  --ir-paper-shadow: 0 6px 20px rgba(0, 0, 0, 0.45);
-}
-
-.ink-rescue-dialog *,
-.ink-rescue-dialog *::before,
-.ink-rescue-dialog *::after {
-  box-sizing: border-box;
 }
 
 .ink-rescue-dialog button {
   -moz-appearance: none;
   appearance: none;
-  font: inherit;
-  margin: 0;
-  border-radius: 7px;
-  cursor: pointer;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 6px;
+  min-width: 32px;
   min-height: 32px;
-  padding: 6px 12px;
-  border: 1px solid var(--ir-border);
-  background: var(--ir-surface);
-  color: var(--ir-text);
-  font-weight: 500;
-  transition: background-color 120ms ease, border-color 120ms ease;
-}
-
-.ink-rescue-dialog button:hover:not(:disabled) {
-  background: var(--ir-surface-2);
-}
-
-.ink-rescue-dialog button:disabled {
-  opacity: 0.48;
-  cursor: not-allowed;
-}
-
-.ink-rescue-dialog button:focus-visible,
-.ink-rescue-dialog:focus-visible {
-  outline: 2px solid var(--ir-focus);
-  outline-offset: 2px;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .ink-rescue-dialog button {
-    transition: none;
-  }
-}
-
-.ink-rescue-dialog .ir-header {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 14px 18px;
-  border-bottom: 1px solid var(--ir-border-subtle);
-}
-
-.ink-rescue-dialog .ir-title-wrap {
-  min-width: 0;
-}
-
-.ink-rescue-dialog .ir-title {
   margin: 0;
-  font-size: 16px;
-  font-weight: 650;
-  line-height: 1.3;
-  color: var(--ir-text);
-}
-
-.ink-rescue-dialog .ir-doc-title {
-  margin: 2px 0 0;
-  font-size: 12.5px;
-  color: var(--ir-muted);
-  overflow-wrap: anywhere;
-}
-
-.ink-rescue-dialog .ir-close-btn {
-  min-width: 30px;
-  min-height: 30px;
-  padding: 4px;
-  border-color: transparent;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 8px;
   background: transparent;
-  color: var(--ir-muted);
-  flex-shrink: 0;
-}
-
-.ink-rescue-dialog .ir-close-btn:hover:not(:disabled) {
-  background: var(--ir-surface-2);
   color: var(--ir-text);
+  font: inherit;
+  font-weight: 500;
+  transition: background-color 120ms ease, color 120ms ease;
 }
 
-.ink-rescue-dialog .ir-body {
-  display: grid;
-  grid-template-columns: minmax(0, 1.35fr) minmax(250px, 1fr);
-  gap: 16px;
-  padding: 16px 18px;
-  overflow-y: auto;
-  flex: 1 1 auto;
-  min-height: 0;
-}
+.ink-rescue-dialog button:hover:not(:disabled) { background: var(--ir-hover); }
+.ink-rescue-dialog button:disabled { opacity: 0.35; }
 
-@media (max-width: 680px) {
-  .ink-rescue-dialog .ir-body {
-    grid-template-columns: minmax(0, 1fr);
-  }
-}
-
-.ink-rescue-dialog .ir-preview-pane {
-  position: sticky;
-  top: 0;
-  align-self: start;
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  min-width: 0;
-}
-
-.ink-rescue-dialog .ir-pane-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-
-.ink-rescue-dialog .ir-pane-label {
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--ir-text);
-}
-
-.ink-rescue-dialog .ir-zoom {
-  font-size: 12px;
-  min-height: 26px;
-  padding: 3px 9px;
-}
-
-.ink-rescue-dialog .ir-logo {
-  flex: none;
-  padding: 7px;
-  border-radius: 9px;
-  background: var(--ir-accent);
-  color: var(--ir-accent-text);
-}
-
-.ink-rescue-dialog .ir-title-wrap { flex: 1; }
-.ink-rescue-dialog .ir-doc-title {
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+.ink-rescue-dialog button:focus-visible {
+  outline: 2px solid var(--ir-accent);
+  outline-offset: 2px;
 }
 
 .ink-rescue-dialog .ir-stage {
   position: relative;
-  flex: 1 1 auto;
-  min-height: 190px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 16px;
-  border-radius: 10px;
-  border: 1px solid var(--ir-border-subtle);
-  background: var(--ir-stage);
   overflow: hidden;
+  background: var(--ir-stage);
 }
 
 .ink-rescue-dialog .ir-svg {
-  display: block;
-  width: auto;
-  height: auto;
-  max-width: 100%;
-  max-height: clamp(150px, calc(100vh - 322px), 382px);
-  border-radius: 3px;
-  box-shadow: var(--ir-paper-shadow);
-  background: #ffffff;
+  position: absolute;
+  inset: 28px 28px 76px;
+  width: calc(100% - 56px);
+  height: calc(100% - 104px);
+  overflow: visible;
 }
 
-.ink-rescue-dialog .ir-stage-note {
+.ink-rescue-dialog .ir-paper { filter: drop-shadow(0 2px 6px rgba(10, 25, 20, 0.22)); }
+.ink-rescue-dialog .ir-page { transition: opacity 180ms ease; }
+.ink-rescue-dialog .ir-highlight .ir-page { opacity: 0.3; }
+
+.ink-rescue-dialog .ir-draw path { animation: ir-draw 620ms cubic-bezier(0.3, 0, 0.2, 1); }
+
+@keyframes ir-draw {
+  from { stroke-dasharray: 1; stroke-dashoffset: 1; }
+  to { stroke-dasharray: 1; stroke-dashoffset: 0; }
+}
+
+.ink-rescue-dialog .ir-tools {
   position: absolute;
   left: 50%;
-  top: 50%;
-  transform: translate(-50%, -50%);
-  max-width: calc(100% - 32px);
-  padding: 8px 12px;
-  border-radius: 8px;
-  background: rgba(15, 23, 42, 0.82);
-  color: #f8fafc;
-  font-size: 12px;
-  text-align: center;
-  pointer-events: none;
-}
-
-.ink-rescue-dialog .ir-stage-empty {
-  text-align: center;
-  color: var(--ir-muted);
-  font-size: 13px;
-  padding: 16px;
-}
-
-.ink-rescue-dialog .ir-ink-caption {
-  margin: 0;
-  font-size: 11.5px;
-  color: var(--ir-muted);
+  bottom: 18px;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 4px;
+  border-radius: 12px;
+  background: var(--ir-float);
+  box-shadow: 0 1px 2px rgba(10, 25, 20, 0.2), 0 8px 24px -6px rgba(10, 25, 20, 0.35);
+  white-space: nowrap;
 }
 
 .ink-rescue-dialog .ir-nav {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  flex-wrap: wrap;
+  padding-right: 4px;
+  margin-right: 4px;
+  border-right: 1px solid var(--ir-line);
 }
 
-.ink-rescue-dialog .ir-nav-group {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-}
+.ink-rescue-dialog .ir-nav button { padding: 0; }
 
 .ink-rescue-dialog .ir-page-status {
-  font-size: 12.5px;
-  font-weight: 500;
-  color: var(--ir-text);
-  padding: 0 4px;
+  min-width: 56px;
   text-align: center;
+  font-variant-numeric: tabular-nums;
 }
 
-.ink-rescue-dialog .ir-page-sub {
-  color: var(--ir-muted);
-  font-weight: 400;
+.ink-rescue-dialog button[aria-pressed="true"] {
+  background: var(--ir-hover);
+  color: var(--ir-accent);
 }
 
-.ink-rescue-dialog .ir-sidebar {
+.ink-rescue-dialog .ir-side {
   display: flex;
   flex-direction: column;
-  gap: 12px;
   min-width: 0;
+  min-height: 0;
 }
 
-.ink-rescue-dialog .ir-stats {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 8px;
-}
-
-.ink-rescue-dialog .ir-stat {
-  padding: 10px 10px;
-  border-radius: 8px;
-  border: 1px solid var(--ir-border-subtle);
-  background: var(--ir-surface);
-}
-
-.ink-rescue-dialog .ir-stat-value {
-  display: block;
-  font-size: 19px;
-  font-weight: 700;
-  line-height: 1.15;
-  color: var(--ir-text);
-}
-
-.ink-rescue-dialog .ir-stat-recoverable .ir-stat-value {
-  color: var(--ir-accent-soft-text);
-}
-
-.ink-rescue-dialog .ir-stat-label {
-  display: block;
-  margin-top: 2px;
-  font-size: 11.5px;
-  color: var(--ir-muted);
-}
-
-.ink-rescue-dialog .ir-card {
-  padding: 11px 12px;
-  border-radius: 8px;
-  border: 1px solid var(--ir-border-subtle);
-  background: var(--ir-surface);
-}
-
-.ink-rescue-dialog .ir-card-title {
-  margin: 0 0 8px;
-  font-size: 12px;
-  font-weight: 650;
-  color: var(--ir-text);
-}
-
-.ink-rescue-dialog .ir-list {
-  list-style: none;
-  margin: 0;
-  padding: 0;
+.ink-rescue-dialog .ir-header {
   display: flex;
-  flex-direction: column;
-  gap: 6px;
-  max-height: 145px;
-  padding-right: 14px;
+  align-items: center;
+  gap: 8px;
+  padding: 14px 14px 0 22px;
+}
+
+.ink-rescue-dialog .ir-title {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  color: var(--ir-muted);
+  font-size: 13px;
+  font-weight: 500;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.ink-rescue-dialog .ir-close-btn { padding: 0; color: var(--ir-muted); }
+
+.ink-rescue-dialog .ir-details {
+  flex: 1;
+  min-height: 0;
+  padding: 14px 22px 20px;
   overflow-y: auto;
 }
 
-.ink-rescue-dialog .ir-list-item {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 8px;
-  font-size: 12.5px;
-}
-
-.ink-rescue-dialog .ir-reason-main {
-  min-width: 0;
-  overflow-wrap: anywhere;
-  color: var(--ir-text);
-}
-
-.ink-rescue-dialog .ir-reason-pages {
-  display: block;
-  font-size: 11px;
-  color: var(--ir-muted);
-}
-
-.ink-rescue-dialog .ir-count-pill {
-  flex-shrink: 0;
-  padding: 1px 7px;
-  border-radius: 999px;
-  background: var(--ir-surface-2);
-  border: 1px solid var(--ir-border-subtle);
-  font-size: 11.5px;
-  font-weight: 600;
-  color: var(--ir-text);
-}
-
-.ink-rescue-dialog .ir-muted-copy {
+.ink-rescue-dialog .ir-count {
   margin: 0;
-  font-size: 12px;
-  color: var(--ir-muted);
+  font-size: 25px;
+  font-weight: 650;
+  line-height: 1.2;
+  letter-spacing: -0.015em;
+  text-wrap: balance;
 }
 
-.ink-rescue-dialog .ir-swatches {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 6px;
-  margin-bottom: 6px;
+.ink-rescue-dialog p { margin: 6px 0 0; color: var(--ir-muted); }
+
+.ink-rescue-dialog .ir-section {
+  margin-top: 20px;
+  padding-top: 16px;
+  border-top: 1px solid var(--ir-line);
 }
+
+.ink-rescue-dialog h3 {
+  margin: 0 0 8px;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.ink-rescue-dialog .ir-chips {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(36px, 1fr));
+  gap: 4px;
+  max-height: 134px;
+  margin: 0 -4px;
+  padding: 4px;
+  overflow-y: auto;
+}
+
+.ink-rescue-dialog .ir-chips button {
+  padding: 0 4px;
+  background: var(--ir-hover);
+  font-variant-numeric: tabular-nums;
+}
+
+.ink-rescue-dialog .ir-chips button[aria-current="page"] {
+  background: var(--ir-accent);
+  color: var(--ir-on-accent);
+}
+
+.ink-rescue-dialog ul {
+  display: grid;
+  gap: 7px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.ink-rescue-dialog li {
+  display: flex;
+  gap: 8px;
+  overflow-wrap: anywhere;
+}
+
+.ink-rescue-dialog .ir-kept li { justify-content: space-between; }
+.ink-rescue-dialog .ir-kept li span:last-child { color: var(--ir-muted); font-variant-numeric: tabular-nums; }
+
+.ink-rescue-dialog .ir-swatches { display: flex; flex-wrap: wrap; gap: 6px; }
 
 .ink-rescue-dialog .ir-swatch {
+  flex: none;
   width: 12px;
   height: 12px;
-  border-radius: 999px;
-  border: 1px solid rgba(15, 23, 42, 0.22);
-  display: inline-block;
-  flex-shrink: 0;
-}
-
-.ink-rescue-dialog .ir-mark-row {
-  display: flex;
-  align-items: flex-start;
-  gap: 8px;
-  font-size: 12px;
-}
-
-.ink-rescue-dialog .ir-mark-text {
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-
-.ink-rescue-dialog .ir-callout {
-  margin: 0;
-  padding: 10px 12px;
-  border-radius: 8px;
-  border: 1px solid var(--ir-accent-soft-border);
-  background: var(--ir-accent-soft);
-  color: var(--ir-accent-soft-text);
-  font-size: 12px;
-  line-height: 1.45;
-}
-
-.ink-rescue-dialog .ir-callout-warn {
-  border-color: var(--ir-warn-border);
-  background: var(--ir-warn-soft);
-  color: var(--ir-warn-text);
+  margin-top: 3px;
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 1px rgba(128, 128, 128, 0.45);
 }
 
 .ink-rescue-dialog .ir-footer {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 12px 18px;
-  border-top: 1px solid var(--ir-border-subtle);
-  background: var(--ir-surface);
   flex-wrap: wrap;
-}
-
-.ink-rescue-dialog .ir-shortcut-hint {
-  font-size: 11.5px;
-  color: var(--ir-muted);
-}
-
-.ink-rescue-dialog .ir-actions {
-  display: inline-flex;
-  align-items: center;
   gap: 8px;
-  margin-left: auto;
+  padding: 14px 22px 18px;
+  border-top: 1px solid var(--ir-line);
 }
 
-.ink-rescue-dialog .ir-btn-primary {
+.ink-rescue-dialog .ir-footer p { flex: 1 0 100%; margin: 0 0 4px; }
+.ink-rescue-dialog .ir-footer button { flex: 1 0 auto; min-height: 38px; background: var(--ir-hover); }
+
+.ink-rescue-dialog .ir-footer .ir-primary,
+.ink-rescue-dialog .ir-footer .ir-primary:hover:not(:disabled) {
   background: var(--ir-accent);
-  border-color: var(--ir-accent);
-  color: var(--ir-accent-text);
+  color: var(--ir-on-accent);
+  font-weight: 600;
 }
 
-.ink-rescue-dialog .ir-btn-primary:hover:not(:disabled) {
-  background: var(--ir-accent-hover);
-  border-color: var(--ir-accent-hover);
+.ink-rescue-dialog .ir-footer .ir-primary:hover:not(:disabled) { background: var(--ir-accent-hover); }
+
+@media (max-width: 760px) {
+  .ink-rescue-dialog[open] { grid-template: minmax(0, 1fr) minmax(0, 1fr) / minmax(0, 1fr); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ink-rescue-dialog * { animation: none !important; transition: none !important; }
 }
 `;
 
@@ -684,7 +456,8 @@ export function summarizeReport(report) {
   const skippedByPage = new Map();
   const reasonBuckets = new Map();
 
-  for (const item of skipped) {
+  for (const { pageIndex, reason } of skipped) {
+    const item = { pageIndex, reason: REASONS[reason.replace('unsupported annotation type: ', '')] ?? reason };
     if (item.pageIndex >= 0 && item.pageIndex < pages.length) {
       if (!skippedByPage.has(item.pageIndex)) {
         skippedByPage.set(item.pageIndex, []);
@@ -733,28 +506,6 @@ export function summarizeReport(report) {
 }
 
 /**
- * Find the next marked page index after currentPageIndex, wrapping around.
- * Returns -1 if there is no other marked page to jump to.
- * @param {number[]} markedPageIndices
- * @param {number} currentPageIndex
- * @returns {number}
- */
-export function nextMarkedPageIndex(markedPageIndices, currentPageIndex) {
-  if (!Array.isArray(markedPageIndices) || markedPageIndices.length === 0) {
-    return -1;
-  }
-  if (markedPageIndices.length === 1 && markedPageIndices[0] === currentPageIndex) {
-    return -1;
-  }
-  for (const idx of markedPageIndices) {
-    if (idx > currentPageIndex) {
-      return idx;
-    }
-  }
-  return markedPageIndices[0];
-}
-
-/**
  * Build the ink-only SVG preview view model for a given page.
  * @param {ReturnType<typeof summarizeReport>} summary
  * @param {number} pageIndex
@@ -772,7 +523,7 @@ export function buildPagePreviewModel(summary, pageIndex) {
       strokes: [],
       strokeCount: 0,
       skippedOnPage: [],
-      ariaLabel: 'No PDF pages available for ink preview',
+      ariaLabel: 'No PDF pages to preview',
     };
   }
 
@@ -790,7 +541,7 @@ export function buildPagePreviewModel(summary, pageIndex) {
   }));
 
   const pageNumber = pageIndex + 1;
-  const strokeWord = rawMarks.length === 1 ? 'stroke' : 'strokes';
+  const strokeWord = rawMarks.length === 1 ? 'mark' : 'marks';
   return {
     hasPage: true,
     pageIndex,
@@ -802,34 +553,40 @@ export function buildPagePreviewModel(summary, pageIndex) {
     strokes,
     strokeCount: rawMarks.length,
     skippedOnPage,
-    ariaLabel: `Ink-only preview of page ${pageNumber} of ${summary.pageCount}: ${rawMarks.length} recoverable ${strokeWord}`,
+    ariaLabel: `Page ${pageNumber} of ${summary.pageCount}: ${rawMarks.length} editable ${strokeWord}`,
   };
 }
 
-function formatHumanPages(pageIndices) {
-  if (!pageIndices || pageIndices.length === 0) {
-    return '';
+function createDomHelpers(doc) {
+  const create = (namespace) => (tag, attrs, text) => {
+    const node = doc.createElementNS(namespace, tag);
+    for (const [key, value] of Object.entries(attrs ?? {})) {
+      if (value !== undefined && value !== null && value !== false) {
+        node.setAttribute(key, value === true ? '' : String(value));
+      }
+    }
+    if (text !== undefined) {
+      node.textContent = String(text);
+    }
+    return node;
+  };
+  const h = create(XHTML_NS);
+  const s = create(SVG_NS);
+
+  function iconButton(label, d) {
+    const button = h('button', { type: 'button', 'aria-label': label, title: label });
+    const svg = s('svg', { width: 16, height: 16, viewBox: '0 0 16 16', fill: 'none', 'aria-hidden': 'true' });
+    svg.appendChild(s('path', {
+      d, stroke: 'currentColor', 'stroke-width': 1.6, 'stroke-linecap': 'round', 'stroke-linejoin': 'round',
+    }));
+    button.appendChild(svg);
+    return button;
   }
-  const oneBased = pageIndices.map((idx) => idx + 1);
-  if (oneBased.length === 1) {
-    return `Page ${oneBased[0]}`;
-  }
-  if (oneBased.length <= 4) {
-    return `Pages ${oneBased.join(', ')}`;
-  }
-  return `Pages ${oneBased.slice(0, 3).join(', ')} +${oneBased.length - 3} more`;
+
+  return { h, s, iconButton };
 }
 
-function setButtonDisabled(button, disabled) {
-  button.disabled = Boolean(disabled);
-  if (disabled) {
-    button.setAttribute('disabled', '');
-    button.setAttribute('aria-disabled', 'true');
-  } else {
-    button.removeAttribute('disabled');
-    button.removeAttribute('aria-disabled');
-  }
-}
+const plural = (count, word) => `${count.toLocaleString('en')} ${word}${count === 1 ? '' : 's'}`;
 
 function clearElement(node) {
   while (node.firstChild) {
@@ -837,307 +594,148 @@ function clearElement(node) {
   }
 }
 
-function createDomHelpers(doc) {
-  function h(tag, attrs, text) {
-    const node = doc.createElementNS(XHTML_NS, tag);
-    if (attrs) {
-      for (const [key, value] of Object.entries(attrs)) {
-        if (value === undefined || value === null || value === false) {
-          continue;
-        }
-        if (value === true) {
-          node.setAttribute(key, '');
-        } else {
-          node.setAttribute(key, String(value));
-        }
-      }
-    }
-    if (text !== undefined && text !== null) {
-      node.textContent = String(text);
-    }
-    return node;
-  }
-
-  function s(tag, attrs, text) {
-    const node = doc.createElementNS(SVG_NS, tag);
-    if (attrs) {
-      for (const [key, value] of Object.entries(attrs)) {
-        if (value !== undefined && value !== null) {
-          node.setAttribute(key, String(value));
-        }
-      }
-    }
-    if (text !== undefined && text !== null) {
-      node.textContent = String(text);
-    }
-    return node;
-  }
-
-  function iconSvg(pathD) {
-    const svg = s('svg', {
-      width: '14',
-      height: '14',
-      viewBox: '0 0 16 16',
-      fill: 'none',
-      'aria-hidden': 'true',
-    });
-    svg.appendChild(s('path', {
-      d: pathD,
-      stroke: 'currentColor',
-      'stroke-width': '1.75',
-      'stroke-linecap': 'round',
-      'stroke-linejoin': 'round',
-    }));
-    return svg;
-  }
-
-  return { h, s, iconSvg };
-}
-
 /**
- * Show an accessible modal preview dialog for recoverable PDF ink marks inside
- * Zotero's main XUL window.
+ * Show a modal preview of the ink that can become editable, on top of the real page.
  *
  * @param {Window} win Zotero main XUL window
- * @param {string} title Attachment or PDF title shown to the user
- * @param {{
- *   pages?: Array<{ width: number, height: number }>,
- *   marks?: Array<{ pageIndex: number, paths: number[][], width?: number, color?: string, author?: string, comment?: string }>,
- *   skipped?: Array<{ pageIndex: number, reason: string }>
- * }} report Inspection report of recoverable marks and skipped items
- * @returns {Promise<boolean>} Resolves true if user confirms working copy creation, false otherwise
+ * @param {string} title File name
+ * @param {object} report Result of analyzePDF, plus hasNativeNotes
+ * @param {(pageIndex: number) => Promise<string>} [drawPage] Address of a picture of the page
+ * @returns {Promise<boolean>} True if the user wants the editable copy
  */
-export function preview(win, title, report) {
-  if (!win || !win.document || !win.document.documentElement) {
+export function preview(win, title, report, drawPage) {
+  if (!win?.document?.documentElement) {
     return Promise.reject(new TypeError('preview() requires a Zotero window with document.documentElement'));
   }
 
   const doc = win.document;
-  const root = doc.documentElement;
   const summary = summarizeReport(report);
-  const { h, s, iconSvg } = createDomHelpers(doc);
+  const { h, s, iconButton } = createDomHelpers(doc);
+  const name = typeof title === 'string' && title.trim() ? title.trim() : 'PDF attachment';
 
   dialogSequence += 1;
-  const titleId = `ink-rescue-dialog-title-${dialogSequence}`;
-  const descId = `ink-rescue-dialog-desc-${dialogSequence}`;
-  const displayTitle = typeof title === 'string' && title.trim() ? title.trim() : 'PDF attachment';
+  const countId = `ink-rescue-count-${dialogSequence}`;
+  const noteId = `ink-rescue-note-${dialogSequence}`;
+  const dialog = h('dialog', { class: 'ink-rescue-dialog', 'aria-labelledby': countId, 'aria-describedby': noteId });
+  dialog.appendChild(h('style', null, SCOPED_CSS));
 
-  const dialog = h('dialog', {
-    class: 'ink-rescue-dialog',
-    'aria-labelledby': titleId,
-    'aria-describedby': descId,
-  });
-
-  const styleEl = h('style', null, SCOPED_CSS);
-  dialog.appendChild(styleEl);
-
-  // Header
-  const header = h('header', { class: 'ir-header' });
-  const titleWrap = h('div', { class: 'ir-title-wrap' });
-  const heading = h('h2', { id: titleId, class: 'ir-title' }, 'Ink Rescue');
-  const docTitle = h('p', { class: 'ir-doc-title' }, displayTitle);
-  titleWrap.appendChild(heading);
-  titleWrap.appendChild(docTitle);
-
-  const closeBtn = h('button', {
-    type: 'button',
-    class: 'ir-close-btn',
-    'aria-label': 'Close preview',
-    title: 'Close preview',
-  });
-  closeBtn.appendChild(iconSvg('M 4 4 L 12 12 M 12 4 L 4 12'));
-
-  const logo = iconSvg('M2 12 C5 10 8 1 5 2 S1 14 5 10 L8 7 L7 11 Q9 8 10 10 T14 9 M2 14 L14 14');
-  logo.setAttribute('class', 'ir-logo');
-  logo.setAttribute('width', '36');
-  logo.setAttribute('height', '36');
-  header.appendChild(logo);
-  header.appendChild(titleWrap);
-  header.appendChild(closeBtn);
-  dialog.appendChild(header);
-
-  // Body
-  const body = h('div', { class: 'ir-body' });
-
-  // Left: Ink-only SVG preview pane
-  const previewPane = h('section', {
-    class: 'ir-preview-pane',
-    'aria-label': 'Ink-only page preview',
-  });
-
-  const paneHeader = h('div', { class: 'ir-pane-header' });
-  paneHeader.appendChild(h('span', { class: 'ir-pane-label' }, 'Ink-only page preview'));
-  const zoom = h('button', { type: 'button', class: 'ir-zoom' }, 'Fit ink');
-  paneHeader.appendChild(zoom);
-  previewPane.appendChild(paneHeader);
-
-  const stage = h('div', { class: 'ir-stage' });
-  const svg = s('svg', {
-    class: 'ir-svg',
-    role: 'img',
-    preserveAspectRatio: 'xMidYMid meet',
-  });
-  const stageOverlay = h('div', { class: 'ir-stage-note', hidden: true });
-  const stageEmpty = h('p', { class: 'ir-stage-empty', hidden: true }, 'No PDF pages available to preview.');
-
+  // The page
+  const stage = h('section', { class: 'ir-stage', 'aria-label': 'Page preview' });
+  const svg = s('svg', { class: 'ir-svg', role: 'img', preserveAspectRatio: 'xMidYMid meet' });
   stage.appendChild(svg);
-  stage.appendChild(stageOverlay);
-  stage.appendChild(stageEmpty);
-  previewPane.appendChild(stage);
 
-  previewPane.appendChild(
-    h(
-      'p',
-      { class: 'ir-ink-caption' },
-      'Only the marks that will become editable are shown.',
-    ),
-  );
-
-  // Page navigation
-  const nav = h('nav', { class: 'ir-nav', 'aria-label': 'Page navigation' });
-  const prevBtn = h('button', {
-    type: 'button',
-    'aria-label': 'Previous page',
-  });
-  prevBtn.appendChild(iconSvg('M 10 3 L 5 8 L 10 13'));
-  prevBtn.appendChild(h('span', null, 'Previous'));
-
-  const pageStatus = h('div', {
-    class: 'ir-page-status',
-    'aria-live': 'polite',
-    'aria-atomic': 'true',
-  });
-
-  const nextBtn = h('button', {
-    type: 'button',
-    'aria-label': 'Next page',
-  });
-  nextBtn.appendChild(h('span', null, 'Next'));
-  nextBtn.appendChild(iconSvg('M 6 3 L 11 8 L 6 13'));
-
-  const nextMarkedBtn = h('button', {
-    type: 'button',
-    'aria-label': 'Jump to next page with ink',
-    hidden: summary.pageCount <= 1 || summary.markedPageIndices.length === 0,
-  }, 'Next with ink');
-
-  const navStepGroup = h('div', { class: 'ir-nav-group' });
-  navStepGroup.appendChild(prevBtn);
-  navStepGroup.appendChild(pageStatus);
-  navStepGroup.appendChild(nextBtn);
-
-  nav.appendChild(navStepGroup);
-  nav.appendChild(nextMarkedBtn);
+  const tools = h('div', { class: 'ir-tools' });
+  const nav = h('nav', { class: 'ir-nav', 'aria-label': 'Pages' });
+  const prevBtn = iconButton('Previous page', 'M 10 3 L 5 8 L 10 13');
+  const nextBtn = iconButton('Next page', 'M 6 3 L 11 8 L 6 13');
+  const pageStatus = h('span', { class: 'ir-page-status', 'aria-live': 'polite' });
+  nav.appendChild(prevBtn);
+  nav.appendChild(pageStatus);
+  nav.appendChild(nextBtn);
   nav.hidden = summary.pageCount <= 1;
-  previewPane.appendChild(nav);
+  const zoom = h('button', { type: 'button' }, 'Zoom to ink');
+  const highlight = h('button', { type: 'button' }, 'Highlight ink');
+  highlight.hidden = !drawPage || !summary.canImport;
+  tools.appendChild(nav);
+  tools.appendChild(zoom);
+  tools.appendChild(highlight);
+  stage.appendChild(tools);
+  dialog.appendChild(stage);
 
-  // Right: Summary & details sidebar
-  const sidebar = h('aside', { class: 'ir-sidebar', 'aria-label': 'Import summary' });
+  // What will happen
+  const side = h('div', { class: 'ir-side' });
+  const header = h('header', { class: 'ir-header' });
+  const closeBtn = iconButton('Close preview', 'M 4 4 L 12 12 M 12 4 L 4 12');
+  closeBtn.setAttribute('class', 'ir-close-btn');
+  header.appendChild(h('p', { class: 'ir-title', title: name }, name));
+  header.appendChild(closeBtn);
+  side.appendChild(header);
 
-  const stats = h('div', { class: 'ir-stats' });
-  const recoverableStat = h('div', { class: 'ir-stat ir-stat-recoverable' });
-  recoverableStat.appendChild(h('span', { class: 'ir-stat-value' }, String(summary.recoverableCount)));
-  recoverableStat.appendChild(h('span', { class: 'ir-stat-label' }, 'Recoverable'));
-
-  const skippedStat = h('div', { class: 'ir-stat' });
-  skippedStat.appendChild(h('span', { class: 'ir-stat-value' }, String(summary.skippedCount)));
-  skippedStat.appendChild(h('span', { class: 'ir-stat-label' }, 'Skipped'));
-
-  const pagesStat = h('div', { class: 'ir-stat' });
-  pagesStat.appendChild(h('span', { class: 'ir-stat-value' }, String(summary.pageCount)));
-  pagesStat.appendChild(h('span', { class: 'ir-stat-label' }, summary.pageCount === 1 ? 'Page' : 'Pages'));
-
-  stats.appendChild(recoverableStat);
-  stats.appendChild(skippedStat);
-  stats.appendChild(pagesStat);
-  sidebar.appendChild(stats);
-
-  // Page strokes card
-  const pageCard = h('section', { class: 'ir-card' });
-  const pageCardTitle = h('h3', { class: 'ir-card-title' }, 'Current page strokes');
-  const pageCardBody = h('div');
-  pageCard.appendChild(pageCardTitle);
-  pageCard.appendChild(pageCardBody);
-  sidebar.appendChild(pageCard);
-
-  // Skipped reason summary card
-  const skippedCard = h('section', { class: 'ir-card' });
-  skippedCard.appendChild(h('h3', { class: 'ir-card-title' }, 'Kept in the PDF'));
-  if (summary.reasonSummary.length > 0) {
-    const skippedList = h('ul', { class: 'ir-list' });
-    for (const item of summary.reasonSummary) {
-      const li = h('li', { class: 'ir-list-item' });
-      const left = h('div', { class: 'ir-reason-main' });
-      left.appendChild(h('span', null, item.reason[0].toUpperCase() + item.reason.slice(1)));
-      const pageStr = formatHumanPages(item.pages);
-      if (pageStr) {
-        left.appendChild(h('span', { class: 'ir-reason-pages' }, pageStr));
-      }
-      li.appendChild(left);
-      li.appendChild(h('span', { class: 'ir-count-pill' }, String(item.count)));
-      skippedList.appendChild(li);
-    }
-    skippedCard.appendChild(skippedList);
-  }
-  if (summary.skippedCount) sidebar.appendChild(skippedCard);
-
-  // Safety reassurance callout
-  const safetyCallout = h(
-    'p',
-    { id: descId, class: 'ir-callout' },
-    'Your original PDF remains untouched. In the copy, you can edit the recovered marks. Unsupported items stay embedded.',
-  );
-  if (report.hasNativeNotes) {
-    safetyCallout.appendChild(h('strong', null, ' Existing Zotero notes stay with the original.'));
-  }
-  sidebar.appendChild(safetyCallout);
-
+  const details = h('div', { class: 'ir-details' });
+  const markedPages = summary.markedPageIndices;
+  details.appendChild(h('h2', { id: countId, class: 'ir-count' }, summary.canImport
+    ? `${plural(summary.recoverableCount, 'mark')} you can edit` : 'No editable ink found'));
   if (!summary.canImport) {
-    sidebar.appendChild(
-      h(
-        'p',
-        { class: 'ir-callout ir-callout-warn', role: 'status' },
-        'No editable pen strokes found. Handwriting in scans or flattened pages cannot be separated from the page.',
-      ),
-    );
+    details.appendChild(h('p', null,
+      'Handwriting in scans or flattened pages is part of the picture and cannot be separated.'));
+  } else if (summary.pageCount > 1) {
+    details.appendChild(h('p', null, `On ${markedPages.length} of ${plural(summary.pageCount, 'page')}`));
+  }
+  const evened = (report?.marks ?? []).filter(mark => mark.evenWidth).length;
+  if (evened) {
+    details.appendChild(h('p', null,
+      `Pen pressure is not kept: ${plural(evened, 'mark')} will have an even line.`));
   }
 
-  body.appendChild(previewPane);
-  body.appendChild(sidebar);
-  dialog.appendChild(body);
+  function section(heading, className) {
+    const node = h('section', { class: `ir-section ${className ?? ''}`.trim() });
+    const label = h('h3', null, heading);
+    node.appendChild(label);
+    details.appendChild(node);
+    return { node, label };
+  }
 
-  // Footer
+  const chips = markedPages.length > 1 ? markedPages.map((pageIndex) => {
+    const count = plural(summary.marksByPage.get(pageIndex).length, 'mark');
+    return h('button', { type: 'button', title: count, 'aria-label': `Page ${pageIndex + 1}, ${count}` }, pageIndex + 1);
+  }) : [];
+  if (chips.length > 0) {
+    const list = h('div', { class: 'ir-chips' });
+    for (const chip of chips) {
+      list.appendChild(chip);
+    }
+    section('Pages with ink').node.appendChild(list);
+  }
+
+  const current = section('This page');
+  const currentBody = h('div');
+  current.node.appendChild(currentBody);
+  current.node.hidden = !summary.canImport;
+
+  if (summary.skippedCount > 0) {
+    const list = h('ul');
+    for (const { reason, count } of summary.reasonSummary) {
+      const row = h('li');
+      row.appendChild(h('span', null, reason[0].toUpperCase() + reason.slice(1)));
+      row.appendChild(h('span', null, count));
+      list.appendChild(row);
+    }
+    section('Stays in the PDF', 'ir-kept').node.appendChild(list);
+  }
+  side.appendChild(details);
+
   const footer = h('footer', { class: 'ir-footer' });
-  footer.appendChild(h('span', { class: 'ir-shortcut-hint' }, summary.pageCount > 1 ? 'Esc to cancel · ← → to change page' : 'Esc to cancel'));
-
-  const actions = h('div', { class: 'ir-actions' });
-  const cancelBtn = h('button', { type: 'button', class: 'ir-btn-cancel' }, 'Cancel');
-  const acceptBtn = h('button', {
-    type: 'button',
-    class: 'ir-btn-primary',
-  }, 'Create working copy');
-  setButtonDisabled(acceptBtn, !summary.canImport);
-
-  actions.appendChild(cancelBtn);
-  actions.appendChild(acceptBtn);
-  footer.appendChild(actions);
-  dialog.appendChild(footer);
+  footer.appendChild(h('p', { id: noteId }, 'Your original PDF stays as it is.'
+    + (report?.hasNativeNotes ? ' Zotero notes on it are not copied.' : '')));
+  const acceptBtn = h('button', { type: 'button', class: 'ir-primary' }, 'Create editable copy');
+  const cancelBtn = h('button', { type: 'button' }, summary.canImport ? 'Cancel' : 'Close');
+  acceptBtn.hidden = !summary.canImport;
+  footer.appendChild(cancelBtn);
+  footer.appendChild(acceptBtn);
+  side.appendChild(footer);
+  dialog.appendChild(side);
 
   let currentPageIndex = summary.initialPageIndex;
   let fitInk = false;
+  let settled = false;
 
   function updateZoom() {
-    const marks = summary.marksByPage.get(currentPageIndex) ?? [];
     const page = summary.pages[currentPageIndex];
+    const marks = summary.marksByPage.get(currentPageIndex) ?? [];
     zoom.hidden = marks.length === 0;
-    if (!page) return;
-    let left = page.width, right = 0, top = page.height, bottom = 0;
-    if (fitInk && marks.length) {
+    tools.hidden = nav.hidden && zoom.hidden && highlight.hidden;
+    zoom.textContent = fitInk ? 'Whole page' : 'Zoom to ink';
+    if (!page) {
+      return;
+    }
+    let bounds = [0, 0, page.width, page.height];
+    if (fitInk && marks.length > 0) {
+      let [left, top, right, bottom] = [Infinity, Infinity, -Infinity, -Infinity];
       for (const mark of marks) {
         const pad = 12 + mark.width / 2;
         for (const path of mark.paths) {
           for (let i = 0; i + 1 < path.length; i += 2) {
-            const x = path[i], y = page.height - path[i + 1];
+            const [x, y] = [path[i], page.height - path[i + 1]];
             left = Math.min(left, x - pad);
             right = Math.max(right, x + pad);
             top = Math.min(top, y - pad);
@@ -1145,122 +743,99 @@ export function preview(win, title, report) {
           }
         }
       }
+      bounds = [left, top, right - left, bottom - top];
     }
-    const bounds = right > left && bottom > top
-      ? [left, top, right - left, bottom - top] : [0, 0, page.width, page.height];
     svg.setAttribute('viewBox', bounds.map(formatCoord).join(' '));
-    svg.setAttribute('width', '1024');
-    svg.setAttribute('height', formatCoord(1024 * bounds[3] / bounds[2]));
-    zoom.textContent = fitInk ? 'Full page' : 'Fit ink';
   }
 
-  function toggleZoom() {
-    fitInk = !fitInk;
-    updateZoom();
+  function setHighlight(on) {
+    highlight.setAttribute('aria-pressed', String(on));
+    svg.setAttribute('class', on ? 'ir-svg ir-highlight' : 'ir-svg');
   }
 
   function renderPageDetails(model) {
-    clearElement(pageCardBody);
-    if (!model.hasPage) {
-      pageCardTitle.textContent = 'Current page strokes';
-      pageCardBody.appendChild(h('p', { class: 'ir-muted-copy' }, 'No page selected.'));
-      return;
-    }
-
-    pageCardTitle.textContent = `Page ${model.pageNumber} strokes (${model.strokeCount})`;
+    clearElement(currentBody);
+    current.label.textContent = summary.pageCount > 1 ? `Page ${model.pageNumber}` : 'On the page';
     if (model.strokeCount === 0) {
-      pageCardBody.appendChild(h('p', { class: 'ir-muted-copy' }, 'No recoverable ink strokes on this page.'));
+      currentBody.appendChild(h('p', null, 'No editable ink on this page.'));
       return;
     }
-
-    const uniqueColors = [];
-    const seenColors = new Set();
-    for (const stroke of model.strokes) {
-      if (!seenColors.has(stroke.color)) {
-        seenColors.add(stroke.color);
-        uniqueColors.push(stroke.color);
-      }
+    const swatch = (color) => {
+      const node = h('span', { class: 'ir-swatch' });
+      node.style.backgroundColor = color;
+      return node;
+    };
+    const swatches = h('div', { class: 'ir-swatches', 'aria-hidden': 'true' });
+    for (const color of new Set(model.strokes.map(stroke => stroke.color))) {
+      swatches.appendChild(swatch(color));
     }
-
-    const swatchRow = h('div', { class: 'ir-swatches', 'aria-label': 'Stroke colors on this page' });
-    for (const color of uniqueColors) {
-      const swatch = h('span', { class: 'ir-swatch', title: color });
-      swatch.style.backgroundColor = color;
-      swatchRow.appendChild(swatch);
-    }
-    pageCardBody.appendChild(swatchRow);
-
-    const annotatedStrokes = model.strokes.filter((st) => st.comment);
-    if (annotatedStrokes.length > 0) {
-      const noteList = h('ul', { class: 'ir-list' });
-      for (const stroke of annotatedStrokes) {
-        const li = h('li', { class: 'ir-mark-row' });
-        const dot = h('span', { class: 'ir-swatch' });
-        dot.style.backgroundColor = stroke.color;
-        dot.style.marginTop = '3px';
-        const labelParts = [];
-        if (stroke.author) {
-          labelParts.push(stroke.author);
-        }
-        if (stroke.comment) {
-          labelParts.push(stroke.comment);
-        }
-        li.appendChild(dot);
-        li.appendChild(h('span', { class: 'ir-mark-text' }, labelParts.join(': ')));
-        noteList.appendChild(li);
+    currentBody.appendChild(swatches);
+    const authors = [...new Set(model.strokes.map(stroke => stroke.author).filter(Boolean))];
+    currentBody.appendChild(h('p', null,
+      plural(model.strokeCount, 'mark') + (authors.length > 0 ? ` by ${authors.join(', ')}` : '')));
+    const comments = model.strokes.filter(stroke => stroke.comment);
+    if (comments.length > 0) {
+      const list = h('ul', { style: 'margin-top: 10px' });
+      for (const stroke of comments) {
+        const row = h('li');
+        row.appendChild(swatch(stroke.color));
+        row.appendChild(h('span', null, stroke.comment));
+        list.appendChild(row);
       }
-      pageCardBody.appendChild(noteList);
-    } else {
-      const strokeWord = model.strokeCount === 1 ? 'stroke' : 'strokes';
-      const authors = [...new Set(model.strokes.map((st) => st.author).filter(Boolean))];
-      const by = authors.length > 0 ? ` by ${authors.join(', ')}` : '';
-      pageCardBody.appendChild(
-        h('p', { class: 'ir-muted-copy' }, `${model.strokeCount} recoverable ${strokeWord}${by} ready to convert.`),
-      );
+      currentBody.appendChild(list);
+    }
+  }
+
+  async function addPagePicture(group, model) {
+    const pageIndex = model.pageIndex;
+    try {
+      const href = await drawPage(pageIndex);
+      if (!settled && pageIndex === currentPageIndex) {
+        group.appendChild(s('image', { href, width: model.width, height: model.height, preserveAspectRatio: 'none' }));
+      }
+    } catch {
+      // The marks alone are still a useful preview.
     }
   }
 
   function renderCurrentPage() {
     const model = buildPagePreviewModel(summary, currentPageIndex);
     clearElement(svg);
-
+    updateZoom();
+    svg.setAttribute('aria-label', model.ariaLabel);
+    pageStatus.textContent = `${model.pageNumber} / ${model.pageCount}`;
+    prevBtn.disabled = currentPageIndex <= 0;
+    nextBtn.disabled = currentPageIndex >= summary.pageCount - 1;
+    chips.forEach((chip, i) => {
+      if (markedPages[i] === currentPageIndex) {
+        chip.setAttribute('aria-current', 'page');
+        chip.scrollIntoView?.({ block: 'nearest' });
+      } else {
+        chip.removeAttribute('aria-current');
+      }
+    });
+    // A button that just became disabled would drop the keyboard focus.
+    if (doc.activeElement?.disabled) {
+      (doc.activeElement === prevBtn && !nextBtn.disabled ? nextBtn : cancelBtn).focus();
+    }
+    renderPageDetails(model);
     if (!model.hasPage) {
-      zoom.hidden = true;
-      svg.setAttribute('hidden', '');
-      stageOverlay.setAttribute('hidden', '');
-      stageEmpty.removeAttribute('hidden');
-      pageStatus.textContent = 'No pages';
-      setButtonDisabled(prevBtn, true);
-      setButtonDisabled(nextBtn, true);
-      setButtonDisabled(nextMarkedBtn, true);
-      renderPageDetails(model);
       return;
     }
 
-    svg.removeAttribute('hidden');
-    stageEmpty.setAttribute('hidden', '');
-    updateZoom();
-    svg.setAttribute('aria-label', model.ariaLabel);
-
-    // Keep white PDF paper backdrop so dark/colored ink maintains true contrast in dark mode.
-    svg.appendChild(s('rect', {
-      x: '0',
-      y: '0',
-      width: formatCoord(model.width),
-      height: formatCoord(model.height),
-      fill: '#ffffff',
-    }));
-
-    const strokesGroup = s('g', { class: 'ir-strokes' });
+    svg.appendChild(s('rect', { class: 'ir-paper', width: model.width, height: model.height, fill: '#ffffff' }));
+    const picture = s('g', { class: 'ir-page' });
+    svg.appendChild(picture);
+    if (drawPage) {
+      addPagePicture(picture, model);
+    }
+    // Drawing thousands of animated lines would stutter.
+    const ink = s('g', model.strokeCount <= 300 ? { class: 'ir-draw' } : null);
     for (const stroke of model.strokes) {
-      const markGroup = s('g', { class: 'ir-mark' });
-      const titleParts = [stroke.author, stroke.comment].filter(Boolean);
-      if (titleParts.length > 0) {
-        markGroup.appendChild(s('title', null, titleParts.join(' — ')));
-      }
       for (const d of stroke.pathData) {
-        markGroup.appendChild(s('path', {
+        ink.appendChild(s('path', {
           d,
+          pathLength: 1,
           fill: 'none',
           stroke: stroke.color,
           'stroke-width': formatCoord(stroke.width),
@@ -1268,208 +843,94 @@ export function preview(win, title, report) {
           'stroke-linejoin': 'round',
         }));
       }
-      strokesGroup.appendChild(markGroup);
     }
-    svg.appendChild(strokesGroup);
-
-    if (model.strokeCount === 0) {
-      stageOverlay.textContent = `No recoverable strokes on page ${model.pageNumber}`;
-      stageOverlay.removeAttribute('hidden');
-    } else {
-      stageOverlay.setAttribute('hidden', '');
-    }
-
-    clearElement(pageStatus);
-    pageStatus.appendChild(h('span', null, `Page ${model.pageNumber} of ${model.pageCount} `));
-    const subCount = model.strokeCount === 1 ? '1 stroke' : `${model.strokeCount} strokes`;
-    pageStatus.appendChild(h('span', { class: 'ir-page-sub' }, `(${subCount})`));
-
-    setButtonDisabled(prevBtn, currentPageIndex <= 0);
-    setButtonDisabled(nextBtn, currentPageIndex >= summary.pageCount - 1);
-    const nextInk = nextMarkedPageIndex(summary.markedPageIndices, currentPageIndex);
-    setButtonDisabled(nextMarkedBtn, nextInk === -1);
-
-    // Keep keyboard focus inside the dialog if the active nav button just became disabled.
-    const active = doc.activeElement;
-    if (active && active.disabled) {
-      if (active === prevBtn && !nextBtn.disabled) {
-        nextBtn.focus?.();
-      } else if (active === nextBtn && !prevBtn.disabled) {
-        prevBtn.focus?.();
-      } else {
-        (acceptBtn.disabled ? cancelBtn : acceptBtn).focus?.();
-      }
-    }
-
-    renderPageDetails(model);
+    svg.appendChild(ink);
   }
 
-  function goToPage(nextIndex) {
-    if (summary.pageCount === 0) {
-      return;
-    }
-    const clamped = Math.max(0, Math.min(summary.pageCount - 1, nextIndex));
-    if (clamped !== currentPageIndex) {
-      currentPageIndex = clamped;
+  function goToPage(pageIndex) {
+    const next = Math.max(0, Math.min(summary.pageCount - 1, pageIndex));
+    if (summary.pageCount > 0 && next !== currentPageIndex) {
+      currentPageIndex = next;
       renderCurrentPage();
     }
   }
 
+  setHighlight(!highlight.hidden);
   renderCurrentPage();
 
   const previousFocus = doc.activeElement ?? null;
-  const interactiveControls = [closeBtn, zoom, prevBtn, nextBtn, nextMarkedBtn, cancelBtn, acceptBtn];
-
   return new Promise((resolve, reject) => {
-    let settled = false;
-
-    const onAcceptClick = () => finish(true);
-    const onCancelClick = () => finish(false);
-    const onPrevClick = () => goToPage(currentPageIndex - 1);
-    const onNextClick = () => goToPage(currentPageIndex + 1);
-    const onNextMarkedClick = () => {
-      const target = nextMarkedPageIndex(summary.markedPageIndices, currentPageIndex);
-      if (target !== -1) {
-        goToPage(target);
-      }
-    };
-
-    const onDialogCancel = (event) => {
-      event?.preventDefault?.();
-      finish(false);
-    };
-
-    const onDialogClose = () => {
-      finish(dialog.returnValue === 'accept');
-    };
-
-    const onUnload = () => {
-      finish(false);
-    };
-
-    const onWinKeyDown = (event) => {
-      if (event?.key === 'Escape') {
-        event.preventDefault?.();
-        event.stopPropagation?.();
-        finish(false);
-      }
-    };
-
-    const onDialogKeyDown = (event) => {
-      if (!event) {
-        return;
-      }
-      if (event.key === 'Escape') {
-        event.preventDefault?.();
-        event.stopPropagation?.();
-        finish(false);
-        return;
-      }
-      if (event.key === 'Tab') {
-        const focusables = interactiveControls.filter((ctrl) => !ctrl.disabled && !ctrl.hidden);
-        if (focusables.length === 0) {
-          event.preventDefault?.();
-          return;
-        }
-        const active = doc.activeElement;
-        const currentIdx = focusables.indexOf(active);
-        if (event.shiftKey) {
-          if (currentIdx <= 0) {
-            event.preventDefault?.();
-            focusables[focusables.length - 1].focus?.();
-          }
-        } else if (currentIdx === -1 || currentIdx === focusables.length - 1) {
-          event.preventDefault?.();
-          focusables[0].focus?.();
-        }
-        return;
-      }
-      if (!event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
-        if (event.key === 'ArrowLeft' || event.key === 'PageUp') {
-          event.preventDefault?.();
-          goToPage(currentPageIndex - 1);
-        } else if (event.key === 'ArrowRight' || event.key === 'PageDown') {
-          event.preventDefault?.();
-          goToPage(currentPageIndex + 1);
-        }
-      }
-    };
-
-    function cleanup(accepted) {
-      zoom.removeEventListener('click', toggleZoom);
-      acceptBtn.removeEventListener('click', onAcceptClick);
-      cancelBtn.removeEventListener('click', onCancelClick);
-      closeBtn.removeEventListener('click', onCancelClick);
-      prevBtn.removeEventListener('click', onPrevClick);
-      nextBtn.removeEventListener('click', onNextClick);
-      nextMarkedBtn.removeEventListener('click', onNextMarkedClick);
-      dialog.removeEventListener('cancel', onDialogCancel);
-      dialog.removeEventListener('close', onDialogClose);
-      dialog.removeEventListener('keydown', onDialogKeyDown);
-      win.removeEventListener?.('keydown', onWinKeyDown, true);
-      win.removeEventListener?.('unload', onUnload);
-
-      if (dialog.open && typeof dialog.close === 'function') {
-        try {
-          dialog.close(accepted ? 'accept' : 'cancel');
-        } catch {
-          // Ignore close errors during window teardown
-        }
-      }
-      if (typeof dialog.remove === 'function') {
-        dialog.remove();
-      } else if (dialog.parentNode && typeof dialog.parentNode.removeChild === 'function') {
-        dialog.parentNode.removeChild(dialog);
-      }
-
-      if (previousFocus && typeof previousFocus.focus === 'function' && previousFocus.isConnected !== false) {
-        try {
-          previousFocus.focus();
-        } catch {
-          // Ignore focus errors if prior target is gone
-        }
-      }
-    }
-
     function finish(accepted) {
       if (settled) {
         return;
       }
       settled = true;
-      cleanup(Boolean(accepted));
-      resolve(Boolean(accepted));
-    }
-
-    zoom.addEventListener('click', toggleZoom);
-    acceptBtn.addEventListener('click', onAcceptClick);
-    cancelBtn.addEventListener('click', onCancelClick);
-    closeBtn.addEventListener('click', onCancelClick);
-    prevBtn.addEventListener('click', onPrevClick);
-    nextBtn.addEventListener('click', onNextClick);
-    nextMarkedBtn.addEventListener('click', onNextMarkedClick);
-    dialog.addEventListener('cancel', onDialogCancel);
-    dialog.addEventListener('close', onDialogClose);
-    dialog.addEventListener('keydown', onDialogKeyDown);
-    win.addEventListener?.('keydown', onWinKeyDown, true);
-    win.addEventListener?.('unload', onUnload);
-
-    try {
-      root.appendChild(dialog);
-      dialog.showModal();
-    } catch (error) {
-      if (!settled) {
-        settled = true;
-        cleanup(false);
-        reject(error);
+      win.removeEventListener('keydown', onEscape, true);
+      win.removeEventListener('unload', onUnload);
+      if (dialog.open) {
+        dialog.close();
       }
-      return;
+      dialog.parentNode?.removeChild(dialog);
+      if (previousFocus?.isConnected) {
+        previousFocus.focus();
+      }
+      resolve(accepted);
     }
 
+    const onUnload = () => finish(false);
+    const onEscape = (event) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        event.stopPropagation();
+        finish(false);
+      }
+    };
+
+    function onKeyDown(event) {
+      if (event.key === 'Tab') {
+        const controls = [prevBtn, nextBtn, zoom, highlight, closeBtn, ...chips, cancelBtn, acceptBtn]
+          .filter(control => !control.disabled && !control.hidden && !(nav.hidden && control.parentNode === nav));
+        const edge = event.shiftKey ? controls[0] : controls.at(-1);
+        if (doc.activeElement === edge || !controls.includes(doc.activeElement)) {
+          event.preventDefault();
+          (event.shiftKey ? controls.at(-1) : controls[0]).focus();
+        }
+      } else if (!event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
+        const step = { ArrowLeft: -1, PageUp: -1, ArrowRight: 1, PageDown: 1 }[event.key];
+        if (step) {
+          event.preventDefault();
+          goToPage(currentPageIndex + step);
+        }
+      }
+    }
+
+    prevBtn.addEventListener('click', () => goToPage(currentPageIndex - 1));
+    nextBtn.addEventListener('click', () => goToPage(currentPageIndex + 1));
+    chips.forEach((chip, i) => chip.addEventListener('click', () => goToPage(markedPages[i])));
+    zoom.addEventListener('click', () => {
+      fitInk = !fitInk;
+      updateZoom();
+    });
+    highlight.addEventListener('click', () => setHighlight(highlight.getAttribute('aria-pressed') !== 'true'));
+    acceptBtn.addEventListener('click', () => finish(true));
+    cancelBtn.addEventListener('click', () => finish(false));
+    closeBtn.addEventListener('click', () => finish(false));
+    dialog.addEventListener('cancel', (event) => {
+      event.preventDefault();
+      finish(false);
+    });
+    dialog.addEventListener('close', () => finish(false));
+    dialog.addEventListener('keydown', onKeyDown);
+    win.addEventListener('keydown', onEscape, true);
+    win.addEventListener('unload', onUnload);
+
     try {
-      const initialFocus = acceptBtn.disabled ? cancelBtn : acceptBtn;
-      initialFocus.focus?.();
-    } catch {
-      // Ignore focus failures in minimal window mocks
+      doc.documentElement.appendChild(dialog);
+      dialog.showModal();
+      (acceptBtn.hidden ? cancelBtn : acceptBtn).focus();
+    } catch (error) {
+      reject(error);
+      finish(false);
     }
   });
 }
