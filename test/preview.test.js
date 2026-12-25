@@ -49,6 +49,7 @@ function createMockDom() {
       this.ownerDocument = ownerDocument;
       this.attributes = new Map();
       this.listeners = new Map();
+      this.classList = { toggle() {}, remove() {} };
       this.style = { removeProperty() {}, setProperty() {} };
       this.disabled = false;
       this.open = false;
@@ -289,7 +290,7 @@ test('preview respects rotated pages', () => {
   assert.equal(pathData([1, 2], { ...page, toView: [0, -1, 1, 0, 0, 200] }), 'M2 1');
 });
 test('neutral ink uses fallback lighting', () => {
-  assert.equal(lightColors([{ color: '#111111' }])[0], '#2346e0');
+  assert.deepEqual(lightColors([{ color: '#111111' }]), ['#4d627d']);
 });
 test('lighting picks distinct ink colors', () => {
   assert.deepEqual(lightColors([mark, mark, { color: '#00ff00' }]).slice(0, 2), ['#ff0000', '#00ff00']);
@@ -368,4 +369,45 @@ test('failed modal startup removes listeners', () => {
   doc.createElementNS = (...args) => Object.assign(create(...args), { showModal() { throw Error('failed'); } });
   assert.throws(() => openSheet(win), /failed/);
   assert.equal(win.listenerCount(), 0);
+});
+
+test('keyboard zoom respects modifiers, repeats and explicit zoom direction', async () => {
+  const { win, xulRoot, createEvent } = createMockDom();
+  const sheet = openSheet(win);
+  sheet.ready(report, draw);
+  const dialog = findAll(xulRoot, n => n.tagName === 'dialog')[0];
+  const paper = findAll(dialog, n => n.getAttribute('class') === 'ir-page')[0];
+  const props = new Map();
+  paper.style.setProperty = (key, value) => props.set(key, value);
+  paper.offsetWidth = 80;
+  paper.offsetHeight = 160;
+  paper.querySelector = () => ({ getBBox: () => ({ x: 0, y: 0, width: 10, height: 10 }) });
+  const press = (key, extra) => dialog.dispatchEvent(createEvent('keydown', { key, ...extra }));
+  const zoomed = () => paper.getAttribute('aria-pressed') === 'true';
+  press('+', { metaKey: true });
+  assert.equal(zoomed(), false);
+  press('=');
+  press('+');
+  assert.equal(zoomed(), true);
+  assert.equal(props.get('--zoom'), '3.40');
+  press('-');
+  assert.equal(zoomed(), false);
+  press('z');
+  press('z', { repeat: true });
+  assert.equal(zoomed(), true);
+  press('Z');
+  assert.equal(zoomed(), false);
+  await sheet.close();
+});
+
+test('missing page pictures still leave editable ink and a working confirmation', async () => {
+  const { win, xulRoot } = createMockDom();
+  const sheet = openSheet(win);
+  const result = sheet.ready(report, async () => '');
+  await Promise.resolve();
+  assert.equal(findAll(xulRoot, n => n.tagName === 'img').length, 0);
+  assert.equal(findAll(xulRoot, n => n.getAttribute('class') === 'ir-ink').length, 1);
+  findButtonByText(xulRoot, 'Make editable copy').click();
+  assert.equal(await result, true);
+  await sheet.close();
 });

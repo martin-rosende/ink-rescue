@@ -12,7 +12,7 @@ Turn pen marks from other PDF editors into editable annotations in Zotero 11. Pr
 1. In Zotero 11, open **Tools → Plugins**. Use the gear menu to choose **Install Plugin From File…** and select `dist/ink-rescue-0.4.0.xpi`. If you only have the source, build the package below.
 2. In the [interactive introduction](docs/intro.png), click **Make editable** and try changing a color or erasing a mark. **Next → Try a sample** adds the practice PDF to My Library. **Skip** leaves the library alone.
 3. For your own PDF, open it in My Library and click **Make editable** when the reader detects handwriting. You can also right-click the attachment or a paper with one PDF and choose **Rescue handwriting…**.
-4. Click the preview to zoom in or out. Use the arrow keys to visit pages with editable ink. Choose **Make editable copy** to open the result. The [practice sheet](output/pdf/field-notes.pdf) has four editable marks and one yellow highlighter stroke that stays embedded.
+4. Click a spot to zoom, or press **Z** to zoom around the ink. **+** zooms in and **−** returns to the full page. Use the left and right arrows to visit pages with editable ink. Choose **Make editable copy** to open the result. The [practice sheet](output/pdf/field-notes.pdf) has four editable marks and one yellow highlighter stroke that stays embedded.
 5. Reopen the copy with **Open Ink Rescue copy** on the original. To undo, move only the attachment ending in **— Ink Rescue** to Zotero's trash. You can then import the original again.
 
 The link between attachments is local to this Zotero profile. If the original changes after import, the existing copy keeps your edits. It does not update automatically.

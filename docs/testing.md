@@ -6,7 +6,10 @@ Tested with the packaged XPI in a disposable, offline Zotero 11.0 profile on mac
 
 - Completed the first-run introduction, selected a mark, changed it to yellow and erased it. The practice edit disappeared from the preview and did not change the bundled sample. **Try a sample** opened a working copy with four native ink annotations.
 - In dark mode, opened a PDF with an existing Zotero note. The reader detected five ink annotations. **Make editable** opened the preview. The copy held the note and four native marks. The source retained its note.
-- The tests below include regression checks from earlier versions. The web corpus, export and restart checks have not been repeated for this release.
+- Ran 99 automated tests in a clean install. Checked keyboard zoom in light mode, dark mode and a smaller window with reduced motion. The first-run practice sheet worked with reduced motion enabled.
+- Repeating the command reopened the existing copy. After restarting Zotero, the source matched the bundled PDF byte for byte and the copy still had four editable marks. A changed color and comment persisted through a second restart.
+- Zotero exported five ink annotations, including the original highlighter at 40% opacity. Both ink comments were missing from the exported file. Keep the original PDF.
+- The web corpus results below are from earlier releases. Forced colors and reduced transparency have CSS support but still need OS-level testing.
 
 ## Reproduce the checks
 

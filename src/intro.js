@@ -220,13 +220,9 @@ export function openIntro(win, { report, drawPage, startScene = 0 }) {
   }
 
   function playOpening() {
+    if (still) return go(1);
     go(0, false);
     const paths = [...word.querySelectorAll('path')];
-    if (still) {
-      word.animate({ opacity: [0, 1] }, 280);
-      later(() => go(1), 1600);
-      return;
-    }
     const n = LETTERING.nib.length;
     paths.forEach((path, i) => {
       const { at, ms } = LETTERING.strokes[Math.floor(i / n)];
