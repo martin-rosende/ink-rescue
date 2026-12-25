@@ -2,6 +2,17 @@
 
 Tested with the packaged XPI in a disposable, offline Zotero 11.0 profile on macOS (Apple silicon). A separate local test extension drove Zotero's plugin manager, menu commands, dialog controls, reader and item APIs. It is not part of the XPI.
 
+## What 0.4.2 was checked against
+
+- **A wider GitHub search.** About 3,800 PDF links from public repositories gave 184 different readable files with ink, 19,023 ink annotations in all. Version 0.4.0 recovers 15,772 of them. Version 0.4.2 recovers 18,543 and loses none. Two files make up almost all of the difference: a generated test sheet (39 to 1,500) and a real GoodNotes notebook (1,905 to 3,063). Most of the other files come from one student's repository, so the total says little about how common each app is.
+- **What was wrong.** The line width came from the middle value of all outline points. Round ends have many points, so some lines became too thin or were refused. The width is now an average along the visible edge. This also covers pens that store a line closer to one side of its drawing, which has a test.
+- **What is still refused.** Mostly transparent ink. A few marks are white, or drawn too far from their stored points.
+- **Older test files.** 1,413 PDFs from PDF.js, pypdf and PyMuPDF give the same 66 marks as version 0.4.0.
+- **GoodNotes samples.** The goodparse files below now give 184 of 254 marks, one more than 0.4.1.
+- **Page content.** In 208 converted files, PDF.js read the same drawing commands and text on every page of the original and the copy.
+- **In Zotero 11.** Five files were imported with an XPI of the same code, built before the version number changed. Eight pages were compared by eye with the original. Position and handwriting matched. Very thin lines look slightly thicker or darker. In the generated sheet, small loops that the original fills with ink stay open in the copy. Five sources were hashed before and after and did not change.
+- **Samsung Notes and Xodo.** Five more books annotated in Samsung Notes have no ink annotations. Still no file known to come from Xodo.
+
 ## What 0.4.1 was checked against
 
 - **GoodNotes.** Twelve sample exports from the public [goodparse](https://github.com/franzthiemann/goodparse) project, saved by GoodNotes on iOS 16 to 27. Eight use the editable format and hold 254 ink annotations. Version 0.4.0 recovered 130. Version 0.4.1 recovers 183. Of the 71 left, 67 are transparent highlighter or pencil, 2 are white and 2 are drawn too far from their stored points. The flattened exports have no ink to recover.

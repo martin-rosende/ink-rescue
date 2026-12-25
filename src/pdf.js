@@ -468,15 +468,21 @@ function readOutline(outlines, paths) {
 	let middle = withBounds(stored, 32);
 
 	// GoodNotes draws one line as many overlapping outlines. Only an edge with paint on one side can be seen.
-	let distances = outlines.flatMap(outline => outline.filter(([x, y], i) => {
+	let visible = outlines.flatMap(outline => outline.map(([x, y], i) => {
 		let [nextX, nextY] = outline[(i + 1) % outline.length];
 		let length = Math.hypot(nextX - x, nextY - y);
 		let [dx, dy] = [(nextY - y) / length * 0.01, (x - nextX) / length * 0.01];
 		let [midX, midY] = [(x + nextX) / 2, (y + nextY) / 2];
-		return length && isFilled([midX + dx, midY + dy], shapes) !== isFilled([midX - dx, midY - dy], shapes);
-	})).map(point => distanceToPaths(point, middle)).sort((a, b) => a - b);
-	let half = distances[distances.length >> 1];
-	need(half > 0 && distances.at(-1) <= 2 * half + 1, reason);
+		if (!length || isFilled([midX + dx, midY + dy], shapes) === isFilled([midX - dx, midY - dy], shapes)) return null;
+		return { distance: distanceToPaths([midX, midY], middle), corner: distanceToPaths([x, y], middle), length };
+	})).filter(Boolean);
+	// An average, because some pens store a line that is closer to one side of its drawing.
+	let total = visible.reduce((sum, edge) => sum + edge.length, 0);
+	let half = visible.reduce((sum, edge) => sum + edge.distance * edge.length, 0) / total;
+	let share = test => visible.reduce((sum, edge) => sum + (test(edge) ? edge.length : 0), 0) / total;
+	need(half > 0 && visible.every(edge => edge.corner <= 2 * half + 1), reason);
+	// In a filled shape the stored points are the edge itself.
+	need(share(edge => edge.distance < 0.1 * half) < 0.4, reason);
 	let length = 0;
 	let bare = [];
 	for (let path of stored) {
@@ -491,7 +497,7 @@ function readOutline(outlines, paths) {
 	// A filled shape, such as a disc, covers much more than a line along its edge.
 	need(filledArea(shapes) <= 1.5 * (length * 2 * half + stored.length * Math.PI * half ** 2), reason);
 	// Pressure moves the outline closer to the middle line or away from it.
-	let evened = distances[Math.floor(distances.length * 0.9)] > 1.1 * half;
+	let evened = share(edge => edge.distance > 1.1 * half) > 0.1;
 	return { width: 2 * half, evened, paths: stored.map(path => path.flat()) };
 }
 

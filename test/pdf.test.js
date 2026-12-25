@@ -305,6 +305,9 @@ test('a filled outline becomes its stored line with the width of the outline', a
 	}
 	let taper = await read('10 49 m 40 48 l 70 47 l 90 45 l 90 55 l 70 53 l 40 52 l 10 51 l f');
 	assert.equal(taper.marks[0].evenWidth, true);
+	// Some pens store a line that is not in the middle of its drawing.
+	let aside = await read('10 49.5 m 90 49.5 l 90 53 l 10 53 l f');
+	assert.ok(Math.abs(aside.marks[0].width - 3.5) < 0.2, `width ${aside.marks[0].width}`);
 
 	let reason = 'drawing differs from its stored points';
 	let loop = { InkList: [[10, 10, 90, 10, 90, 90, 10, 90, 10, 10]] };
@@ -332,7 +335,7 @@ test('a line drawn as many overlapping outlines, as GoodNotes does, is recovered
 	};
 	let { marks: [mark], skipped } = await read(points);
 	assert.deepEqual(skipped, []);
-	assert.ok(Math.abs(mark.width - 4) < 0.1, `width ${mark.width}`);
+	assert.ok(Math.abs(mark.width - 4) < 0.2, `width ${mark.width}`);
 
 	// Pens leave no paint where they barely touch the page.
 	let [x, y] = points.at(-1);

@@ -1,6 +1,6 @@
 {
   "name": "ink-rescue",
-  "version": "0.4.1",
+  "version": "0.4.2",
   "description": "Recover editable handwriting from PDF attachments in Zotero.",
   "scripts": {
     "test": "node --test test/*.test.js",
