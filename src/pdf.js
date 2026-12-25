@@ -370,15 +370,31 @@ function readVisible(form, rect, annot) {
 	return { width: evened && length ? inkArea / length : widths[0], color, evened, paths: paths.map(path => path.flat().map(round)) };
 }
 
-function distanceToPaths([x, y], paths) {
+/** Cut paths into short pieces with their bounds, so that a search can pass over the far ones. */
+function withBounds(paths, size = Infinity) {
+	return paths.flatMap((path) => {
+		let pieces = [];
+		for (let start = 0; start === 0 || start < path.length - 1; start += size) {
+			let points = path.slice(start, start + size + 1);
+			let bounds = [Infinity, Infinity, -Infinity, -Infinity];
+			for (let [x, y] of points) {
+				bounds = [Math.min(bounds[0], x), Math.min(bounds[1], y), Math.max(bounds[2], x), Math.max(bounds[3], y)];
+			}
+			pieces.push({ points, bounds });
+		}
+		return pieces;
+	});
+}
+
+function distanceToPaths([x, y], pieces) {
 	let best = Infinity;
-	for (let path of paths) {
-		for (let i = 0; i < path.length; i += 2) {
-			let [ax, ay] = [path[i], path[i + 1]];
-			let [dx, dy] = i + 3 < path.length ? [path[i + 2] - ax, path[i + 3] - ay] : [0, 0];
+	for (let { points, bounds } of pieces) {
+		if (Math.hypot(Math.max(bounds[0] - x, 0, x - bounds[2]), Math.max(bounds[1] - y, 0, y - bounds[3])) >= best) continue;
+		points.forEach(([ax, ay], i) => {
+			let [dx, dy] = i + 1 < points.length ? [points[i + 1][0] - ax, points[i + 1][1] - ay] : [0, 0];
 			let t = Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy || 1)));
 			best = Math.min(best, Math.hypot(x - ax - t * dx, y - ay - t * dy));
-		}
+		});
 	}
 	return best;
 }
@@ -386,44 +402,97 @@ function distanceToPaths([x, y], paths) {
 /** Whether filling the outlines covers the point (nonzero winding rule). */
 function isFilled([x, y], outlines) {
 	let turns = 0;
-	for (let outline of outlines) {
-		outline.forEach(([ax, ay], i) => {
-			let [bx, by] = outline[(i + 1) % outline.length];
+	for (let { points, bounds } of outlines) {
+		if (x < bounds[0] || x > bounds[2] || y < bounds[1] || y > bounds[3]) continue;
+		points.forEach(([ax, ay], i) => {
+			let [bx, by] = points[(i + 1) % points.length];
 			if ((ay <= y) !== (by <= y) && ax + (y - ay) / (by - ay) * (bx - ax) > x) turns += by > ay ? 1 : -1;
 		});
 	}
 	return turns !== 0;
 }
 
+/** Area that filling the outlines covers. Parts that overlap count once. */
+function filledArea(outlines) {
+	let bottom = Math.min(...outlines.map(({ bounds }) => bounds[1]));
+	let step = (Math.max(...outlines.map(({ bounds }) => bounds[3])) - bottom) / 500;
+	let rows = Array.from({ length: 500 }, () => []);
+	for (let { points } of outlines) {
+		points.forEach(([ax, ay], i) => {
+			let [bx, by] = points[(i + 1) % points.length];
+			let [low, high] = [Math.min(ay, by), Math.max(ay, by)];
+			for (let row = Math.max(0, Math.ceil((low - bottom) / step - 0.5)); row < 500; row++) {
+				let y = bottom + (row + 0.5) * step;
+				if (y >= high) break;
+				rows[row].push([ax + (y - ay) / (by - ay) * (bx - ax), by > ay ? 1 : -1]);
+			}
+		});
+	}
+	let area = 0;
+	for (let crossings of rows) {
+		let turns = 0;
+		crossings.sort((a, b) => a[0] - b[0]).forEach(([x, turn], i) => {
+			if (turns) area += (x - crossings[i - 1][0]) * step;
+			turns += turn;
+		});
+	}
+	return area;
+}
+
 /** The stored points are the middle of a filled outline, if the outline follows them closely. */
 function readOutline(outlines, paths) {
 	let reason = 'drawing differs from its stored points';
-	// Every outline point is compared with every stored one. A huge mark would freeze Zotero.
-	need(outlines.flat().length * paths.flat().length < 1e8, 'mark too complex');
-	let distances = outlines.flat().map(point => distanceToPaths(point, paths)).sort((a, b) => a - b);
-	let half = distances[distances.length >> 1];
-	need(half > 0 && distances.at(-1) <= 2 * half + 1, reason);
-	let edges = outlines.map(outline => outline.flat());
-	let length = 0;
-	for (let path of paths) {
+	// Outline points are compared with stored ones. A huge mark would freeze Zotero.
+	need(outlines.flat().length * paths.flat().length < 1e9, 'mark too complex');
+	let shapes = withBounds(outlines);
+	let edges = withBounds(outlines, 32);
+	let gapAt = point => (isFilled(point, shapes) ? 0 : distanceToPaths(point, edges));
+
+	// An eraser can remove the paint in the middle of a line and leave its stored points joined.
+	let stored = paths.flatMap((path) => {
+		let pieces = [];
 		for (let i = 0; i < path.length; i += 2) {
 			let point = [path[i], path[i + 1]];
-			need(isFilled(point, outlines) || distanceToPaths(point, edges) <= 1, reason);
-			if (i) length += Math.hypot(path[i] - path[i - 2], path[i + 1] - path[i - 1]);
+			let last = pieces.at(-1)?.at(-1) ?? point;
+			let [dx, dy] = [point[0] - last[0], point[1] - last[1]];
+			let steps = Math.min(1000, Math.ceil(Math.hypot(dx, dy)));
+			let isErased = Array.from({ length: Math.max(0, steps - 1) }, (_, k) => (k + 1) / steps)
+				.some(t => gapAt([last[0] + t * dx, last[1] + t * dy]) > 1);
+			if (!i || isErased) pieces.push([point]);
+			else pieces.at(-1).push(point);
 		}
-	}
-	// A filled shape, such as a disc, covers much more than a line along its edge.
-	let area = 0;
-	for (let outline of outlines) {
-		outline.forEach(([x, y], i) => {
-			let [nextX, nextY] = outline[(i + 1) % outline.length];
-			area += (x * nextY - nextX * y) / 2;
+		// Without a second point nobody knows where the rest of the piece was.
+		need(pieces.length === 1 || pieces.every(piece => piece.length > 1), reason);
+		return pieces;
+	});
+	let middle = withBounds(stored, 32);
+
+	// GoodNotes draws one line as many overlapping outlines. Only an edge with paint on one side can be seen.
+	let distances = outlines.flatMap(outline => outline.filter(([x, y], i) => {
+		let [nextX, nextY] = outline[(i + 1) % outline.length];
+		let length = Math.hypot(nextX - x, nextY - y);
+		let [dx, dy] = [(nextY - y) / length * 0.01, (x - nextX) / length * 0.01];
+		let [midX, midY] = [(x + nextX) / 2, (y + nextY) / 2];
+		return length && isFilled([midX + dx, midY + dy], shapes) !== isFilled([midX - dx, midY - dy], shapes);
+	})).map(point => distanceToPaths(point, middle)).sort((a, b) => a - b);
+	let half = distances[distances.length >> 1];
+	need(half > 0 && distances.at(-1) <= 2 * half + 1, reason);
+	let length = 0;
+	let bare = [];
+	for (let path of stored) {
+		path.forEach((point, i) => {
+			bare.push(gapAt(point));
+			if (i) length += Math.hypot(point[0] - path[i - 1][0], point[1] - path[i - 1][1]);
 		});
 	}
-	need(Math.abs(area) <= 1.5 * (length * 2 * half + paths.length * Math.PI * half ** 2), reason);
+	// Where the pen barely touches there is no paint, so a few points can end up outside.
+	bare = bare.filter(distance => distance > 1);
+	need(bare.length <= 0.05 * stored.flat().length && bare.every(distance => distance <= half + 1), reason);
+	// A filled shape, such as a disc, covers much more than a line along its edge.
+	need(filledArea(shapes) <= 1.5 * (length * 2 * half + stored.length * Math.PI * half ** 2), reason);
 	// Pressure moves the outline closer to the middle line or away from it.
 	let evened = distances[Math.floor(distances.length * 0.9)] > 1.1 * half;
-	return { width: 2 * half, evened, paths };
+	return { width: 2 * half, evened, paths: stored.map(path => path.flat()) };
 }
 
 function readPaths(annot) {

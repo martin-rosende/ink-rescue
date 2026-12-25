@@ -316,6 +316,40 @@ test('a filled outline becomes its stored line with the width of the outline', a
 	assert.equal((await read('8 8 m 92 8 l 92 92 l 8 92 l h 12 12 m 12 88 l 88 88 l 88 12 l h f', loop)).marks.length, 1);
 });
 
+test('a line drawn as many overlapping outlines, as GoodNotes does, is recovered with its width', async () => {
+	let points = Array.from({ length: 81 }, (_, i) => [90 - 30 * Math.sin(i / 27), 50 - 30 * Math.cos(i / 27)]);
+	let edge = (i, radius) => `${90 - radius * Math.sin(i / 27)} ${50 - radius * Math.cos(i / 27)}`;
+	// Each piece goes around ten steps of the line, and starts three steps before the last one ends.
+	let pieces = [];
+	for (let start = 0; start < 78; start += 7) {
+		let steps = Array.from({ length: Math.min(11, 81 - start) }, (_, i) => start + i);
+		let around = [...steps.map(i => edge(i, 28)), ...steps.reverse().map(i => edge(i, 32))];
+		pieces.push(`${around.join(' l ').replace(' l ', ' m ')} l h`);
+	}
+	let read = async (list) => {
+		let bytes = await makePDF(doc => [ink({ InkList: [list.flat()], AP: appearance(doc, `${pieces.join(' ')} f`) })]);
+		return analyzePDF(bytes);
+	};
+	let { marks: [mark], skipped } = await read(points);
+	assert.deepEqual(skipped, []);
+	assert.ok(Math.abs(mark.width - 4) < 0.1, `width ${mark.width}`);
+
+	// Pens leave no paint where they barely touch the page.
+	let [x, y] = points.at(-1);
+	assert.equal((await read([...points, [x + 2, y]])).marks.length, 1);
+	assert.equal((await read([...points, [x + 9, y]])).marks.length, 0);
+});
+
+test('a line with an erased part stays in two pieces', async () => {
+	let read = async (InkList) => {
+		let content = '10 47 m 40 47 l 40 53 l 10 53 l h 60 47 m 90 47 l 90 53 l 60 53 l h f';
+		return analyzePDF(await makePDF(doc => [ink({ InkList, AP: appearance(doc, content) })]));
+	};
+	let { marks: [mark] } = await read([[10, 50, 25, 50, 40, 50, 60, 50, 75, 50, 90, 50]]);
+	assert.deepEqual(mark.paths, [[10, 50, 25, 50, 40, 50], [60, 50, 75, 50, 90, 50]]);
+	assert.equal((await read([[10, 50, 90, 50]])).marks.length, 0);
+});
+
 test('marks on pages merged by another tool are recovered', async () => {
 	let source = await PDFDocument.load(await makePDF(() => [ink()]));
 	let page = source.getPage(0);

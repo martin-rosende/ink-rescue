@@ -1,6 +1,18 @@
-# Desktop checks for version 0.4.0
+# Desktop checks
 
 Tested with the packaged XPI in a disposable, offline Zotero 11.0 profile on macOS (Apple silicon). A separate local test extension drove Zotero's plugin manager, menu commands, dialog controls, reader and item APIs. It is not part of the XPI.
+
+## What 0.4.1 was checked against
+
+- **GoodNotes.** Twelve sample exports from the public [goodparse](https://github.com/franzthiemann/goodparse) project, saved by GoodNotes on iOS 16 to 27. Eight use the editable format and hold 254 ink annotations. Version 0.4.0 recovered 130. Version 0.4.1 recovers 183. Of the 71 left, 67 are transparent highlighter or pencil, 2 are white and 2 are drawn too far from their stored points. The flattened exports have no ink to recover.
+- **What was wrong.** GoodNotes fills many overlapping outlines for one line. The old check counted every overlap again and refused the mark. A line with an erased part would also have been joined across the gap. Both cases have tests.
+- **Samsung Notes.** Seven exports from a public [compatibility set](https://huggingface.co/datasets/twangodev/sdocx-compatibility) have no ink annotations. The handwriting is part of the page, also in the "Notes-compatible" export, which keeps the strokes in a private Samsung format that Ink Rescue does not read.
+- **Xodo.** No file known to come from Xodo was found. Two demo files from Apryse, the company whose software Xodo uses, hold one ink annotation each. Both convert.
+- **Foxit pressure pens.** One real exercise sheet went from 71 to 87 recovered marks out of 91. Its lines have a few stored points where the pen left no paint.
+- **No losses.** Every file with ink found this time gives at least as many marks as version 0.4.0, including five from PDF Expert, Drawboard PDF and iOS (571 of 572). PDF.js read the same drawing commands and text on every page before and after.
+- **In Zotero 11.** GoodNotes, Foxit and Apryse files were imported with the packaged XPI. Ten pages were compared side by side with the original. Position and gaps matched. Pressure lines became even, as the preview says. Square marker ends became round, and colors look slightly darker on tinted paper because of how Zotero draws ink. Flattened GoodNotes and Samsung files showed "No separate ink found". Five sources were hashed before and after and did not change. The restart and export checks below were not repeated, because only the PDF reading code changed.
+
+The files belong to other people and are not included here.
 
 ## Checks run on 0.4.0
 
