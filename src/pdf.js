@@ -66,7 +66,7 @@ function hasEncryptKey(bytes) {
 /** Load the file, refuse signed or damaged documents, and count references to every object. */
 async function open(bytes) {
 	// Checked on raw bytes: pdf-lib can lose the key when a file has several cross-reference sections.
-	if (hasEncryptKey(bytes)) throw new Refusal('Encrypted PDFs are not supported');
+	if (hasEncryptKey(bytes)) throw new Refusal('This PDF is encrypted. Save it without a password and try again.');
 	// Copied because Zotero can pass an array from another window, which pdf-lib rejects.
 	let doc = await PDFDocument.load(new Uint8Array(bytes), {
 		updateMetadata: false,
@@ -96,7 +96,7 @@ async function open(bytes) {
 		else if (object instanceof PDFDict) {
 			let signed = object.has(PDFName.of('ByteRange'))
 				|| (nameOf(get(object, 'FT')) === 'Sig' && get(object, 'V'));
-			if (signed) throw new Refusal('Signed PDFs are not supported');
+			if (signed) throw new Refusal('This PDF has a digital signature, and a changed copy would break it.');
 			// Tools that merge files can leave a second copy of a page that no one sees, with the same marks.
 			if (nameOf(get(object, 'Type')) === 'Page' && !shown.has(object)) continue;
 			for (let item of object.values()) stack.push(item);
@@ -105,13 +105,13 @@ async function open(bytes) {
 	let form = get(doc.catalog, 'AcroForm');
 	let sigFlags = form instanceof PDFDict ? get(form, 'SigFlags') : undefined;
 	if (get(doc.catalog, 'Perms') || (sigFlags instanceof PDFNumber && sigFlags.asNumber() & APPEND_ONLY)) {
-		throw new Refusal('Signed PDFs are not supported');
+		throw new Refusal('This PDF has a digital signature, and a changed copy would break it.');
 	}
 
 	// pdf-lib silently ignores broken pages, which would shift every later page index.
 	if (!pages.length || pages.length !== doc.catalog.Pages().Count().asNumber()
 		|| !pages.every(page => page.node instanceof PDFPageLeaf)) {
-		throw new Refusal('Damaged PDF page list');
+		throw new Refusal('This PDF is damaged. Export it again from the app that made it.');
 	}
 	return { doc, pages, refCounts };
 }
@@ -604,10 +604,10 @@ export async function analyzePDF(bytes) {
 	return (await scan(bytes)).result;
 }
 
-/** Return a copy of the PDF without the convertible marks, and those marks in analyzePDF order. */
+/** Return the analyzePDF report, and the bytes of a copy of the PDF without the convertible marks. */
 export async function convertPDF(bytes) {
-	let { doc, result: { marks }, removals } = await scan(bytes);
-	if (!marks.length) return { bytes: new Uint8Array(bytes), marks };
+	let { doc, result, removals } = await scan(bytes);
+	if (!result.marks.length) return { ...result, bytes: new Uint8Array(bytes) };
 	for (let { annots, entries } of removals) {
 		// A popup is the comment window of the mark. Its text is already in mark.comment.
 		for (let entry of entries) {
@@ -616,12 +616,12 @@ export async function convertPDF(bytes) {
 		}
 	}
 	return {
+		...result,
 		bytes: await doc.save({
 			useObjectStreams: false,
 			addDefaultPage: false,
 			updateFieldAppearances: false,
 			objectsPerTick: Infinity,
 		}),
-		marks,
 	};
 }

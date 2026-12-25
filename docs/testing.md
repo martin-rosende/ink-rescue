@@ -1,18 +1,24 @@
-# Desktop checks for version 0.3.0
+# Desktop checks for version 0.4.0
 
 Tested with the packaged XPI in a disposable, offline Zotero 11.0 profile on macOS (Apple silicon). A separate local test extension drove Zotero's plugin manager, menu commands, dialog controls, reader and item APIs. It is not part of the XPI.
+
+## Checks run on 0.4.0
+
+- Completed the first-run introduction, selected a mark, changed it to yellow and erased it. The practice edit disappeared from the preview and did not change the bundled sample. **Try a sample** opened a working copy with four native ink annotations.
+- In dark mode, opened a PDF with an existing Zotero note. The reader detected five ink annotations. **Make editable** opened the preview. The copy held the note and four native marks. The source retained its note.
+- The tests below include regression checks from earlier versions. The web corpus, export and restart checks have not been repeated for this release.
 
 ## Reproduce the checks
 
 1. Start with a separate test library and sync turned off. Install the XPI and import the [practice sheet](../output/pdf/field-notes.pdf).
-2. Open **Rescue handwriting…** on the attachment. Expect four recoverable annotations and one transparent stroke. Try **Zoom to ink**, then **Whole page**, and turn **Highlight ink** off and on. Cancel and check that no attachment was created.
-3. Create the editable copy. Verify that only the yellow stroke remains embedded in the underlying file. In Zotero, the four other marks should appear once, with two comments. Existing annotations saved separately by Zotero stay with the source.
+2. Open **Rescue handwriting…** on the attachment. Expect four recoverable annotations and one transparent stroke. Click the page twice to zoom in and out. Cancel and check that no attachment was created.
+3. Create the editable copy. Verify that only the yellow stroke remains embedded in the underlying file. In Zotero, the four other marks should appear once, with two comments. Check that native notes also appear on the copy.
 4. Export the working copy from Zotero with annotations. Compare it with the original. In the test, all five marks appeared in the expected positions. The two comments were missing from the exported PDF. Check them inside Zotero.
 5. Repeat with [inks_basic.pdf](https://github.com/mozilla/pdf.js/blob/7e02c772508183106897ef12ed7e0c2fff9b4000/test/pdfs/inks_basic.pdf) from Acrobat Pro. Expect three native annotations and two transparent strokes left in the copy. Running the command again on the source should reopen the same copy.
 6. Restart Zotero. Change one recovered mark's color, add a comment and trash a different annotation. Restart again. Check for two native marks, the changed color, and the comment.
 7. Move the working copy to the trash. Verify that the source still opens and its bytes match the initial file.
 
-The automated desktop run checked the installed menu, import, repeat command, reopening, edits and trash through Zotero's APIs. Cancellation, changed files, partial save failures and keyboard navigation also have automated tests outside Zotero. Manual testing with a stylus, cloud sync, Windows and Linux remain open.
+Earlier automated desktop runs checked the installed menu, import, repeat command, reopening, edits and trash through Zotero's APIs. Cancellation, changed files, partial save failures and keyboard navigation also have automated tests outside Zotero. Manual testing with a stylus, cloud sync, Windows and Linux remain open.
 
 ## What 0.3.0 was checked against
 

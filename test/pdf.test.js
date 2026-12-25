@@ -368,19 +368,19 @@ async function assertRefused(bytes, message) {
 test('refuses signed files', async () => {
 	await assertRefused(await makePDF(doc => [ink(), {
 		Subtype: 'Widget', FT: 'Sig', V: doc.context.register(doc.context.obj({ Type: 'Sig', ByteRange: [0, 1, 2, 3] })),
-	}]), /Signed/);
+	}]), /signature/);
 	await assertRefused(await makePDF((doc) => {
 		doc.catalog.set(PDFName.of('AcroForm'), doc.context.obj({ Fields: [], SigFlags: 3 }));
 		return [ink()];
-	}), /Signed/);
+	}), /signature/);
 });
 
 test('refuses encrypted files', async () => {
 	let doc = await PDFDocument.create();
 	doc.addPage();
 	doc.context.trailerInfo.Encrypt = doc.context.register(doc.context.obj({ Filter: 'Standard', V: 1 }));
-	await assertRefused(await doc.save({ useObjectStreams: false }), /Encrypted/);
-	await assertRefused(await doc.save({ useObjectStreams: true }), /Encrypted/);
+	await assertRefused(await doc.save({ useObjectStreams: false }), /encrypted/);
+	await assertRefused(await doc.save({ useObjectStreams: true }), /encrypted/);
 });
 
 test('refuses damaged files', async () => {
@@ -388,5 +388,5 @@ test('refuses damaged files', async () => {
 	await assertRefused(await makePDF((doc) => {
 		doc.catalog.Pages().set(PDFName.of('Count'), doc.context.obj(2));
 		return [ink()];
-	}), /Damaged/);
+	}), /damaged/);
 });

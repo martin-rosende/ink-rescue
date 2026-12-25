@@ -1,11 +1,18 @@
-import { analyzePDF, convertPDF } from './pdf.js';
+import { convertPDF } from './pdf.js';
 import { createPageRenderer } from './page.js';
-import { preview } from './preview.js';
+import { openSheet } from './sheet.js';
+import { openIntro } from './intro.js';
 import { createImporter } from './import.js';
+import { registerReaderPill } from './pill.js';
 
-const label = 'Ink Rescue';
+const INTRO_PREF = 'inkRescue.intro';
 const copyPref = source => 'inkRescue.copy.' + source.libraryID + '.' + source.key;
+const isCopyPref = copy => 'inkRescue.isCopy.' + copy.libraryID + '.' + copy.key;
+
 let menu;
+let pill;
+let rootURI;
+let introRunning = false;
 
 function eligible(item) {
   return item?.isPDFAttachment() && !item.deleted && item.libraryID === Zotero.Libraries.userLibraryID;
@@ -18,13 +25,17 @@ function findCopy(source) {
   if (eligible(item) && item.id !== source.id) return item;
 }
 
+function isCopy(item) {
+  return Boolean(item && Zotero.Prefs.get(isCopyPref(item)));
+}
+
 // A click on a paper means its PDF, unless there are several to choose from.
 function pdfFor(item) {
   if (eligible(item)) return item;
   if (!item?.isRegularItem() || item.deleted) return;
   const pdfs = Zotero.Items.get(item.getAttachments()).filter(eligible);
   const copies = new Set(pdfs.map(pdf => findCopy(pdf)?.id));
-  const sources = pdfs.filter(pdf => !copies.has(pdf.id));
+  const sources = pdfs.filter(pdf => !copies.has(pdf.id) && !isCopy(pdf));
   if (sources.length === 1) return sources[0];
 }
 
@@ -55,6 +66,16 @@ async function attach(source, bytes) {
   }
 }
 
+// Copy native Zotero highlights, underlines, notes, and ink into the rescued copy with fresh keys.
+function nativeNotes(source) {
+  return source.getAnnotations()
+    .filter(item => !item.deleted && !item.annotationIsExternal && item.annotationType !== 'image')
+    .map((item) => {
+      const json = Zotero.Annotations.toJSONSync(item);
+      return { ...json, key: Zotero.DataObjectUtilities.generateKey(), isExternal: false };
+    });
+}
+
 // One notification for all marks: refreshing the library after each one takes far longer.
 async function save(copy, annotations) {
   const notifierQueue = new Zotero.Notifier.Queue();
@@ -65,34 +86,94 @@ async function save(copy, annotations) {
   }
 }
 
-function showProgress() {
-  const progress = new Zotero.ProgressWindow({ closeOnClick: false });
-  progress.changeHeadline(label);
-  progress.addDescription('Creating your editable copy…');
-  progress.show();
-  return () => progress.close();
+async function loadSampleBytes() {
+  const response = await fetch(rootURI + 'sample.pdf');
+  return new Uint8Array(await response.arrayBuffer());
+}
+
+async function importSample(bytes) {
+  const dir = await IOUtils.createUniqueDirectory(PathUtils.tempDir, 'ink-rescue-sample', 0o700);
+  try {
+    const file = PathUtils.join(dir, 'Notes from the field.pdf');
+    await IOUtils.write(file, bytes);
+    return await Zotero.Attachments.importFromFile({
+      file, libraryID: Zotero.Libraries.userLibraryID, contentType: 'application/pdf',
+      title: 'Notes from the field',
+    });
+  } finally {
+    try { await IOUtils.remove(dir, { recursive: true }); }
+    catch (error) { Zotero.logError(error); }
+  }
 }
 
 const rescue = createImporter({
-  findCopy, read, analyze: analyzePDF, convert: convertPDF, attach, save, showProgress,
-  async preview(source, report, bytes) {
-    const win = Zotero.getMainWindow();
-    const pages = createPageRenderer(win, bytes);
-    try {
-      return await preview(win, source.attachmentFilename, {
-        ...report, hasNativeNotes: source.getAnnotations().some(item => !item.annotationIsExternal),
-      }, pages.draw);
-    } finally { pages.close(); }
+  findCopy,
+  read,
+  convert: convertPDF,
+  notes: nativeNotes,
+  openSheet(win) {
+    const sheet = openSheet(win);
+    let pages;
+    return {
+      ready(report, converted) {
+        pages = createPageRenderer(win, converted);
+        return sheet.ready(report, pages.draw);
+      },
+      working: () => sheet.working(),
+      landed: () => sheet.landed(),
+      fail: message => sheet.fail(message),
+      async close() {
+        await sheet.close();
+        pages?.close();
+      },
+    };
   },
   newKey: () => Zotero.DataObjectUtilities.generateKey(),
-  remember: (source, copy) => Zotero.Prefs.set(copyPref(source), copy.key),
+  attach,
+  save,
+  remember(source, copy) {
+    Zotero.Prefs.set(copyPref(source), copy.key);
+    Zotero.Prefs.set(isCopyPref(copy), true);
+  },
   trash: copy => Zotero.Items.trashTx(copy.id),
-  open: copy => Zotero.Reader.open(copy.id),
+  async open(copy) {
+    pill?.markDone(copy);
+    await Zotero.Reader.open(copy.id);
+    pill?.inspectAll();
+  },
+  logError: error => Zotero.logError(error),
 });
 
-export function startup({ id }) {
+async function maybeShowIntro(win) {
+  if (!win || introRunning || Zotero.Prefs.get(INTRO_PREF)) return;
+  introRunning = true;
+  let pages;
+  try {
+    await Zotero.Schema.schemaUpdatePromise;
+    await new Promise(resolve => win.setTimeout(resolve, 700));
+    if (Zotero.Prefs.get(INTRO_PREF)) return;
+    const bytes = await loadSampleBytes();
+    const report = await convertPDF(bytes);
+    pages = createPageRenderer(win, report.bytes);
+    const choice = await openIntro(win, { report, drawPage: pages.draw });
+    if (win.closed) return;
+    Zotero.Prefs.set(INTRO_PREF, true);
+    if (choice === 'sample') {
+      const sampleItem = await importSample(bytes);
+      await rescue(sampleItem, win);
+    }
+  } catch (error) {
+    Zotero.logError(error);
+  } finally {
+    pages?.close();
+    introRunning = false;
+  }
+}
+
+export function startup(data) {
+  rootURI = data.rootURI;
   menu = Zotero.MenuManager.registerMenu({
-    menuID: 'ink-rescue-import', pluginID: id, target: 'main/library/item',
+    menuID: 'ink-rescue-import', pluginID: data.id, target: 'main/library/item',
     menus: [{
       menuType: 'menuitem',
       onShowing(_event, ctx) {
@@ -103,18 +184,36 @@ export function startup({ id }) {
       async onCommand(_event, { items }) {
         const pdf = items.length === 1 && pdfFor(items[0]);
         if (!pdf) return;
-        try { await rescue(pdf); }
+        const win = Zotero.getMainWindow();
+        try { await rescue(pdf, win); }
         catch (error) {
           Zotero.logError(error);
-          Services.prompt.alert(Zotero.getMainWindow(), label, error.message || 'Could not process this PDF.');
+          Services.prompt.alert(win, 'Ink Rescue', error.message || 'Could not process this PDF.');
         }
       },
     }],
   });
   if (!menu) throw new Error('Could not register the Ink Rescue menu.');
+
+  pill = registerReaderPill({
+    pluginID: data.id,
+    getItem: id => Zotero.Items.get(id),
+    hasCopy: item => Boolean(findCopy(item)),
+    isCopy,
+    onRescue: (item, win) => rescue(item, win).catch(error => Zotero.logError(error)),
+  });
+  pill.inspectAll();
+  maybeShowIntro(Zotero.getMainWindow());
+}
+
+export function onMainWindowLoad({ window }) {
+  maybeShowIntro(window);
+  pill?.inspectAll();
 }
 
 export function shutdown() {
   if (menu) Zotero.MenuManager.unregisterMenu(menu);
   menu = undefined;
+  pill?.destroy();
+  pill = undefined;
 }

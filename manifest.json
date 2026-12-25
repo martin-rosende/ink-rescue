@@ -1,9 +1,10 @@
 {
   "manifest_version": 2,
   "name": "Ink Rescue",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Preview PDF pen strokes and turn supported marks into editable Zotero annotations on a separate copy.",
   "author": "Martin Rosende",
+  "icons": { "48": "icon.svg", "96": "icon.svg" },
   "applications": {
     "zotero": {
       "id": "ink-rescue@martin-rosende.github.io",

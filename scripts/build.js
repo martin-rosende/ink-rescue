@@ -15,7 +15,7 @@ function startup(data) { return InkRescue.startup(data); }
 function shutdown() { InkRescue.shutdown(); }
 function install() {}
 function uninstall() {}
-function onMainWindowLoad() {}
+function onMainWindowLoad(data) { InkRescue.onMainWindowLoad(data); }
 function onMainWindowUnload() {}` },
 });
 const licenses = ['pdf-lib/LICENSE.md', '@pdf-lib/standard-fonts/LICENSE.md',
@@ -24,6 +24,8 @@ const notices = await Promise.all(licenses.map(async path => path + '\n' + await
 const bytes = zipSync({
   'manifest.json': strToU8(JSON.stringify(manifest, null, 2)),
   'bootstrap.js': outputFiles[0].contents,
+  'icon.svg': strToU8(await read('icon.svg')),
+  'sample.pdf': new Uint8Array(await readFile('output/pdf/field-notes.pdf')),
   'LICENSE': strToU8(await read('LICENSE')),
   'THIRD-PARTY.txt': strToU8(notices.join('\n\n')),
 }, { mtime: new Date(2026, 0, 1) });

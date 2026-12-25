@@ -17,47 +17,50 @@ export function annotationJSON(mark, page, key) {
   };
 }
 
+/** Everything between the click and the open copy. The sheet is the only thing the user sees. */
 export function createImporter(api) {
-  const busy = new Set();
-  return async function rescue(source) {
-    if (busy.has(source.key)) return;
-    busy.add(source.key);
-    let finished;
+  let busy = false;
+  return async function rescue(source, win) {
+    if (busy) return;
+    busy = true;
+    let sheet;
     try {
       const existing = api.findCopy(source);
-      if (existing) return await api.open(existing);
+      if (existing) return await api.open(existing, win);
 
+      sheet = api.openSheet(win);
       const bytes = await api.read(source);
-      const report = await api.analyze(bytes);
-      if (!await api.preview(source, report, bytes) || !report.marks.length) return;
-      finished = api.showProgress();
-      const result = await api.convert(bytes);
-      if (JSON.stringify(result.marks) !== JSON.stringify(report.marks)) {
-        throw new Error('The converted marks differ from the preview. No copy was created.');
-      }
+      // Converting first means the preview is the copy itself, not a promise about it.
+      const { bytes: converted, ...report } = await api.convert(bytes);
+      if (!await sheet.ready(report, converted) || !report.marks.length) return;
+      sheet.working();
       const current = await api.read(source);
       if (current.length !== bytes.length || !current.every((v, i) => v === bytes[i])) {
-        throw new Error('The original PDF changed. Preview it again before importing.');
+        throw new Error('The PDF has changed in the meantime. Please try again.');
       }
-      const annotations = result.marks.map(mark =>
-        annotationJSON(mark, report.pages[mark.pageIndex], api.newKey()));
-      const copy = await api.attach(source, result.bytes);
+      const marks = report.marks.map(mark => annotationJSON(mark, report.pages[mark.pageIndex], api.newKey()));
+      const copy = await api.attach(source, converted);
       try {
-        await api.save(copy, annotations);
+        await api.save(copy, [...marks, ...api.notes(source)]);
         api.remember(source, copy);
       } catch (error) {
         try {
           await api.trash(copy);
         } catch {
-          throw new Error('Import failed. Move the incomplete Ink Rescue copy to the trash. Your original is unchanged.');
+          throw new Error('The copy is incomplete. Move it to the trash. Your original file is unchanged.');
         }
         throw error;
       }
-      // A failure to open the reader must never discard a completed import.
-      return await api.open(copy);
+      // A failure to open the reader must never discard a finished copy.
+      await api.open(copy, win, marks[0].key);
+      await sheet.landed();
+    } catch (error) {
+      if (!sheet) throw error;
+      api.logError(error);
+      await sheet.fail(error.message);
     } finally {
-      busy.delete(source.key);
-      finished?.();
+      sheet?.close();
+      busy = false;
     }
   };
 }
