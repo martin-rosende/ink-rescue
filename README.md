@@ -1,11 +1,22 @@
+<div align="center">
+
+<img src="icon.svg" width="88" alt="">
+
 # Ink Rescue
 
-Zotero imports highlights from other PDF apps, but it leaves pen marks stuck on the page. Ink Rescue makes a copy of the PDF where you can recolor or erase them in Zotero 11. Your original file is not changed.
+**Your handwriting is stuck in the PDF. Get it back.**<br>
+A free Zotero 11 plugin that makes pen marks from other apps editable.
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/preview-dark.png">
-  <img src="docs/preview.png" alt="Four editable marks on the practice sheet. The yellow highlighter stays in the PDF.">
-</picture>
+[![Tests](https://github.com/martin-rosende/ink-rescue/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/martin-rosende/ink-rescue/actions/workflows/ci.yml)
+[![MIT license](https://img.shields.io/badge/license-MIT-2346e0)](LICENSE)
+
+[![A pen writes on a PDF and the mark is stuck. Ink Rescue lifts it off the page, recolors it and erases another, in a copy. The original stays the same.](docs/film.webp)](https://github.com/martin-rosende/ink-rescue/releases/download/v0.4.3/ink-rescue.mp4)
+
+[Download](#install) · [Film with sound](https://github.com/martin-rosende/ink-rescue/releases/download/v0.4.3/ink-rescue.mp4) · [What works](#what-works) · [**Tell us what you think**](https://github.com/martin-rosende/ink-rescue/discussions/new?category=general)
+
+</div>
+
+Zotero imports highlights from other PDF apps, but it leaves pen marks stuck on the page. Ink Rescue makes a copy of the PDF where you can recolor or erase them in Zotero. Your original file is not changed.
 
 > **This is an alpha, a very early version.** It has only been tested with Zotero 11.0 on a Mac, and nobody outside the project has used it yet. Syncing between devices is untested. Back up your Zotero library first, and try it on a few papers before you rely on it.
 
@@ -22,6 +33,11 @@ A short introduction opens the first time. It can add a practice PDF to your lib
 1. Open a PDF from My Library and click **Make editable** when it appears. You can also right-click a PDF and choose **Rescue handwriting…**.
 2. Check the preview. Click the page to zoom, and use the arrow keys to change page.
 3. Click **Make editable copy**. The copy opens, and its title ends in **— Ink Rescue**.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/preview-dark.png">
+  <img src="docs/preview.png" alt="Four editable marks on the practice sheet. The yellow highlighter stays in the PDF.">
+</picture>
 
 To undo, move the copy to Zotero's trash. Your original is still there.
 
@@ -53,6 +69,10 @@ Limits for now: one PDF at a time, up to 50 MB, in My Library. No group librarie
 ## Privacy
 
 Your PDFs are processed on your computer. Ink Rescue does not send them anywhere. Zotero downloads a small file from GitHub to check for updates.
+
+## Did you like it?
+
+[Leave a comment](https://github.com/martin-rosende/ink-rescue/discussions/new?category=general), good or bad. You need a free GitHub account. It helps most to know which app you write in and what you missed.
 
 ## Something did not work?
 
