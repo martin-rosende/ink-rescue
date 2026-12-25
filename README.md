@@ -10,9 +10,9 @@ A free Zotero 11 plugin that makes pen marks from other apps editable.
 [![Tests](https://github.com/martin-rosende/ink-rescue/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/martin-rosende/ink-rescue/actions/workflows/ci.yml)
 [![MIT license](https://img.shields.io/badge/license-MIT-2346e0)](LICENSE)
 
-[![A pen writes on a PDF and the mark is stuck. Ink Rescue lifts it off the page, recolors it and erases another, in a copy. The original stays the same.](docs/film.webp)](https://github.com/martin-rosende/ink-rescue/releases/download/v0.4.3/ink-rescue.mp4)
+https://github.com/user-attachments/assets/b149f540-3b53-409d-a5c6-106c5b871617
 
-[Download](#install) · [Film with sound](https://github.com/martin-rosende/ink-rescue/releases/download/v0.4.3/ink-rescue.mp4) · [What works](#what-works) · [**Tell us what you think**](https://github.com/martin-rosende/ink-rescue/discussions/new?category=general)
+[Download](#install) · [What works](#what-works) · [**Tell us what you think**](https://github.com/martin-rosende/ink-rescue/discussions/new?category=general)
 
 </div>
 
