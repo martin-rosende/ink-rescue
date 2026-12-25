@@ -111,13 +111,14 @@ const rescue = createImporter({
   read,
   convert: convertPDF,
   notes: nativeNotes,
-  openSheet(win) {
+  openSheet(win, source) {
     const sheet = openSheet(win);
     let pages;
     return {
       ready(report, converted) {
         pages = createPageRenderer(win, converted);
-        return sheet.ready(report, pages.draw);
+        const linked = source.attachmentLinkMode === Zotero.Attachments.LINK_MODE_LINKED_FILE;
+        return sheet.ready({ ...report, linked }, pages.draw);
       },
       working: () => sheet.working(),
       landed: () => sheet.landed(),

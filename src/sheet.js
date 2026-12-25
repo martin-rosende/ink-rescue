@@ -21,7 +21,7 @@ const NOUNS = {
 const count = (n, noun) => `${n.toLocaleString('en')} ${noun}${n === 1 ? '' : 's'}`;
 
 /** What the sheet says about a report: a headline, one line, and one line in small print. */
-export function describe({ marks, skipped }) {
+export function describe({ marks, skipped, linked }) {
   if (!marks.length) {
     if (skipped.length) return ['No editable pen marks',
       'The marks on this PDF cannot be converted. Your original stays unchanged.', ''];
@@ -36,6 +36,7 @@ export function describe({ marks, skipped }) {
     const [noun] = kinds.size === 1 ? kinds : ['other mark'];
     small.push(`${count(skipped.length, noun)} ${skipped.length === 1 ? 'stays' : 'stay'} in the PDF.`);
   }
+  if (linked) small.push('This PDF is a linked file. The copy is stored in Zotero and may sync.');
   return [`${count(marks.length, 'pen mark')} ready to edit`, 'Your original file stays exactly as it is.', small.join(' ')];
 }
 

@@ -2,6 +2,15 @@
 
 Tested with the packaged XPI in a disposable, offline Zotero 11.0 profile on macOS (Apple silicon). A separate local test extension drove Zotero's plugin manager, menu commands, dialog controls, reader and item APIs. It is not part of the XPI.
 
+## What 0.4.3 was checked against
+
+- **Clean install.** The plugin was built from a clean folder, installed from the file in a new Zotero 11.0 profile on macOS, and used from start to finish: introduction, practice PDF, a linked GoodNotes PDF opened from the reader button, preview, copy, new color, erase, export, restart and undo. The new color survived the restart. The linked original had the same hash before and after.
+- **Updates.** A build marked 0.4.2 found 0.4.3 through `updates.json`, installed it and kept working. This used a local web server. The real address only works once the repository is public.
+- **Even-odd fill.** A PDF drawing that uses this rule leaves a hole where outlines overlap. Ink Rescue read it as solid and could draw ink across the hole. Such marks now stay in the PDF. A test covers it. None of the real files found uses this fill for ink.
+- **Same results.** The older test files, the GitHub files and the GoodNotes samples below were downloaded again and give the same number of marks as 0.4.2. In 214 converted files, PDF.js read the same drawing commands and text on every page before and after.
+- **Erasing.** Marks erased in the Zotero reader stayed erased, even right after the copy opened. One mark deleted through Zotero's internal API about two seconds after the import came back once. A person cannot do that by hand, but a deletion that arrives by sync might. Check this when testing two devices.
+- **Not tested.** Windows, Linux, sync, and anyone outside the project.
+
 ## What 0.4.2 was checked against
 
 - **A wider GitHub search.** About 3,800 PDF links from public repositories gave 184 different readable files with ink, 19,023 ink annotations in all. Version 0.4.0 recovers 15,772 of them. Version 0.4.2 recovers 18,543 and loses none. Two files make up almost all of the difference: a generated test sheet (39 to 1,500) and a real GoodNotes notebook (1,905 to 3,063). Most of the other files come from one student's repository, so the total says little about how common each app is.

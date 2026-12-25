@@ -28,7 +28,7 @@ export function createImporter(api) {
       const existing = api.findCopy(source);
       if (existing) return await api.open(existing, win);
 
-      sheet = api.openSheet(win);
+      sheet = api.openSheet(win, source);
       const bytes = await api.read(source);
       // Converting first means the preview is the copy itself, not a promise about it.
       const { bytes: converted, ...report } = await api.convert(bytes);

@@ -7,6 +7,11 @@ const manifest = JSON.parse(await read('manifest.json'));
 if (manifest.version !== JSON.parse(await read('package.json')).version) {
   throw new Error('Package and plugin versions differ');
 }
+// Installed copies look here for new versions.
+const [update] = JSON.parse(await read('updates.json')).addons[manifest.applications.zotero.id].updates;
+if (update.version !== manifest.version || !update.update_link.endsWith(`/v${manifest.version}/ink-rescue-${manifest.version}.xpi`)) {
+  throw new Error('updates.json does not offer this version');
+}
 const { outputFiles } = await build({
   entryPoints: ['src/plugin.js'], bundle: true, write: false,
   format: 'iife', globalName: 'InkRescue', target: 'firefox140',

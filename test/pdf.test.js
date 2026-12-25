@@ -303,6 +303,12 @@ test('a filled outline becomes its stored line with the width of the outline', a
 		assert.deepEqual([mark.paths, mark.color, mark.evenWidth], [[[10, 50, 90, 50]], '#0000ff', undefined]);
 		assert.ok(Math.abs(mark.width - 6) < 0.1);
 	}
+	// The second outline is a hole with f*, but only covers the first one again with f.
+	let twice = '10 47 m 90 47 l 90 53 l 10 53 l h 40 47 m 60 47 l 60 53 l 40 53 l h';
+	assert.equal((await read(`${twice} f`)).marks.length, 1);
+	for (let paint of ['f*', '0 w B*']) {
+		assert.deepEqual((await read(`${twice} ${paint}`)).skipped, [{ pageIndex: 0, reason: 'unsupported appearance' }]);
+	}
 	let taper = await read('10 49 m 40 48 l 70 47 l 90 45 l 90 55 l 70 53 l 40 52 l 10 51 l f');
 	assert.equal(taper.marks[0].evenWidth, true);
 	// Some pens store a line that is not in the middle of its drawing.

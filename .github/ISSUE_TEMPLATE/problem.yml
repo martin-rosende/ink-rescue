@@ -1,0 +1,32 @@
+name: Something did not work
+description: A mark was missed, looks wrong, or the plugin failed
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Issues are public. **Please do not attach private or copyrighted papers.** A blank page with a few pen marks from the same app is the best example.
+  - type: input
+    id: app
+    attributes:
+      label: Which app made the pen marks?
+      placeholder: GoodNotes 6 on iPad, exported as Editable
+    validations:
+      required: true
+  - type: input
+    id: versions
+    attributes:
+      label: Zotero version, Ink Rescue version and system
+      placeholder: Zotero 11.0, Ink Rescue 0.4.3, macOS 26
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: What happened, and what did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: preview
+    attributes:
+      label: What did the preview say?
+      placeholder: 12 pen marks ready to edit. 3 highlighter strokes stay in the PDF.

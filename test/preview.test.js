@@ -303,6 +303,10 @@ test('preview explains pressure and highlighter treatment', () => {
   const words = describe({ marks: [{ ...mark, evenWidth: true }], skipped: [{ reason: 'transparent ink' }] });
   assert.match(words[2], /pressure.*1 highlighter stroke stays/);
 });
+test('preview says that a copy of a linked file is stored in Zotero', () => {
+  assert.match(describe({ marks: [mark], skipped: [], linked: true })[2], /linked file.*may sync/);
+  assert.equal(describe({ marks: [mark], skipped: [], linked: false })[2], '');
+});
 test('closing during loading suppresses late previews', async () => {
   const { win, xulRoot } = createMockDom();
   const sheet = openSheet(win);

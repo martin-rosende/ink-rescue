@@ -331,6 +331,11 @@ function readAppearance(form, rect) {
 			case 'f': case 'F': case 'f*':
 				take(0);
 				need(!rectangle, 'unsupported appearance');
+				// shortcut: f* leaves holes where outlines overlap. Follow that rule in isFilled if a real app needs it.
+				if (token.endsWith('*')) {
+					let shapes = withBounds(paths);
+					need(filledArea(shapes, true) >= 0.95 * filledArea(shapes), 'unsupported appearance');
+				}
 				for (let path of paths) strokes.push({ path, filled: true, color: state.fill });
 				paths = [];
 				break;
@@ -412,8 +417,8 @@ function isFilled([x, y], outlines) {
 	return turns !== 0;
 }
 
-/** Area that filling the outlines covers. Parts that overlap count once. */
-function filledArea(outlines) {
+/** Area that filling the outlines covers. Parts that overlap count once, or not at all with the even-odd rule. */
+function filledArea(outlines, evenOdd) {
 	let bottom = Math.min(...outlines.map(({ bounds }) => bounds[1]));
 	let step = (Math.max(...outlines.map(({ bounds }) => bounds[3])) - bottom) / 500;
 	let rows = Array.from({ length: 500 }, () => []);
@@ -432,7 +437,7 @@ function filledArea(outlines) {
 	for (let crossings of rows) {
 		let turns = 0;
 		crossings.sort((a, b) => a[0] - b[0]).forEach(([x, turn], i) => {
-			if (turns) area += (x - crossings[i - 1][0]) * step;
+			if (evenOdd ? i % 2 : turns) area += (x - crossings[i - 1][0]) * step;
 			turns += turn;
 		});
 	}
